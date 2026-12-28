@@ -2,6 +2,7 @@
 import json
 import os
 import sys
+import time
 import zlib
 from contextlib import closing, redirect_stdout
 from datetime import UTC, datetime, timedelta
@@ -12,16 +13,20 @@ from cryptography.fernet import Fernet
 from .crawl_youtube import PILOTS, YouTubeAPIError, crawl_video, discover, open_db
 
 
-def collect(db, pilot):
-    reviewed = json.loads(os.environ["YT_REVIEWED"])[str(pilot)]
+def collect(db, pilot, *, max_videos=15, budget_seconds=180):
     db.execute("CREATE TABLE IF NOT EXISTS scans(video_id TEXT PRIMARY KEY, scanned_at TEXT)")
     since = (datetime.now(UTC) - timedelta(days=7)).isoformat()
     pending = db.execute("""
         SELECT video_id FROM videos LEFT JOIN scans USING(video_id)
-        WHERE candidate=1 AND (scanned_at IS NULL OR scanned_at < ?)
-        ORDER BY scanned_at, comment_count DESC
-    """, (since,)).fetchall()
-    for vid in [v for v, in pending if v in reviewed][:3]:
+        WHERE candidate=1 AND coalesce(comment_count, 0) > 0
+          AND (scanned_at IS NULL OR scanned_at < ?)
+        ORDER BY scanned_at IS NOT NULL, scanned_at, coalesce(comment_count, 0) DESC
+        LIMIT ?
+    """, (since, max_videos)).fetchall()
+    started = time.monotonic()
+    for idx, (vid,) in enumerate(pending):
+        if idx > 0 and time.monotonic() - started >= budget_seconds:
+            break
         try:
             crawl_video(db, vid, False, pilot)
         except YouTubeAPIError as exc:
