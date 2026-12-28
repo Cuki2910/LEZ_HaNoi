@@ -18,6 +18,11 @@ PROGRESS = DATA / "progress.json"
 CONTROL = DATA / "control"
 FRAME = DATA / "preview.jpg"
 PUBLIC = re.compile(r"^(Đã chia sẻ với Công khai|Công khai|Shared with Public|Public|Nhóm công khai)$", re.I)
+BROWSER_MAX_AGE_SECONDS = 30 * 60
+
+
+def _should_recycle(started, page, max_age=BROWSER_MAX_AGE_SECONDS):
+    return page.is_closed() or (time.monotonic() - started >= max_age)
 
 
 def atomic(path, data):
@@ -176,66 +181,81 @@ def collect(page, pilot, db, url, expanded=False):
 def run(expanded):
     with fb.sync_playwright() as pw:
         browser = fb.open_browser(pw, False, headless=True)
+        started = time.monotonic()
         page = browser.pages[0] if browser.pages else browser.new_page()
         page.set_default_timeout(4500)
         filename = "expanded.sqlite" if expanded else "watch.sqlite"
-        # Alternate pilots across queries and posts so busy weeks cannot starve the others.
-        for seconds in ([25, None] if expanded else [None]):
-            jobs = []
-            partial = False
-            for index in range(2):
-                for pilot, (_, queries) in PILOTS.items():
-                    query = queries[index]
-                    folder = DATA / f"pilot_{pilot}"
-                    folder.mkdir(exist_ok=True)
-                    with closing(sqlite3.connect(folder / filename)) as db:
-                        db.executescript("""
-                            CREATE TABLE IF NOT EXISTS queue(url TEXT PRIMARY KEY, query TEXT,
-                                 state TEXT DEFAULT 'pending', tries INTEGER DEFAULT 0);
-                            CREATE TABLE IF NOT EXISTS searches(query TEXT PRIMARY KEY, state TEXT);
-                        """)
-                        update(pilot=pilot, query=query, step="Tìm bài")
-                        if not db.execute("SELECT 1 FROM searches WHERE query=? AND state='ok'", (query,)).fetchone():
-                            for attempt in range(2):
-                                try:
-                                    result = discover(page, query, pilot, db, expanded, seconds)
-                                    partial |= result == "partial"
-                                    break
-                                except (fb.Error, ValueError) as exc:
-                                    if page.is_closed():
-                                        raise
-                                    result = "error"
-                                    incident(pilot, type(exc).__name__)
-                                    time.sleep(3)
-                            db.execute("INSERT OR REPLACE INTO searches VALUES (?,?)", (query, result))
-                            db.commit()
-                        pending = db.execute("SELECT url,tries FROM queue WHERE query=? AND state='pending' ORDER BY rowid", (query,))
-                        jobs.extend((rank, pilot, query, url, tries) for rank, (url, tries) in enumerate(pending))
-            for _, pilot, query, url, tries in sorted(jobs, key=lambda job: job[0]):
-                with closing(sqlite3.connect(DATA / f"pilot_{pilot}" / filename)) as db:
-                    update(pilot=pilot, query=query, step="Kiểm tra bài và bình luận")
-                    for attempt in range(tries, 2):
-                        checkpoint()
-                        db.execute("UPDATE queue SET tries=tries+1 WHERE url=?", (url,))
-                        db.commit()
+        try:
+            # Alternate pilots across queries and posts so busy weeks cannot starve the others.
+            for seconds in ([25, None] if expanded else [None]):
+                jobs = []
+                partial = False
+                for index in range(2):
+                    for pilot, (_, queries) in PILOTS.items():
+                        query = queries[index]
+                        folder = DATA / f"pilot_{pilot}"
+                        folder.mkdir(exist_ok=True)
+                        with closing(sqlite3.connect(folder / filename)) as db:
+                            db.executescript("""
+                                CREATE TABLE IF NOT EXISTS queue(url TEXT PRIMARY KEY, query TEXT,
+                                     state TEXT DEFAULT 'pending', tries INTEGER DEFAULT 0);
+                                CREATE TABLE IF NOT EXISTS searches(query TEXT PRIMARY KEY, state TEXT);
+                            """)
+                            update(pilot=pilot, query=query, step="Tìm bài")
+                            if not db.execute("SELECT 1 FROM searches WHERE query=? AND state='ok'", (query,)).fetchone():
+                                for attempt in range(2):
+                                    try:
+                                        result = discover(page, query, pilot, db, expanded, seconds)
+                                        partial |= result == "partial"
+                                        break
+                                    except (fb.Error, ValueError) as exc:
+                                        if page.is_closed():
+                                            raise
+                                        result = "error"
+                                        incident(pilot, type(exc).__name__)
+                                        time.sleep(3)
+                                db.execute("INSERT OR REPLACE INTO searches VALUES (?,?)", (query, result))
+                                db.commit()
+                            pending = db.execute("SELECT url,tries FROM queue WHERE query=? AND state='pending' ORDER BY rowid", (query,))
+                            jobs.extend((rank, pilot, query, url, tries) for rank, (url, tries) in enumerate(pending))
+                for _, pilot, query, url, tries in sorted(jobs, key=lambda job: job[0]):
+                    if _should_recycle(started, page):
                         try:
-                            result = collect(page, pilot, db, url, expanded)
-                            break
-                        except (fb.Error, ValueError) as exc:
-                            if page.is_closed():
-                                raise
+                            browser.close()
+                        except fb.Error:
+                            pass
+                        browser = fb.open_browser(pw, False, headless=True)
+                        started = time.monotonic()
+                        page = browser.pages[0] if browser.pages else browser.new_page()
+                        page.set_default_timeout(4500)
+                    with closing(sqlite3.connect(DATA / f"pilot_{pilot}" / filename)) as db:
+                        update(pilot=pilot, query=query, step="Kiểm tra bài và bình luận")
+                        for attempt in range(tries, 2):
+                            checkpoint()
+                            db.execute("UPDATE queue SET tries=tries+1 WHERE url=?", (url,))
+                            db.commit()
+                            try:
+                                result = collect(page, pilot, db, url, expanded)
+                                break
+                            except (fb.Error, ValueError) as exc:
+                                if page.is_closed():
+                                    raise
+                                result = "error"
+                                incident(pilot, str(exc) if isinstance(exc, ValueError) else type(exc).__name__)
+                                time.sleep(3)
+                        else:
                             result = "error"
-                            incident(pilot, str(exc) if isinstance(exc, ValueError) else type(exc).__name__)
-                            time.sleep(3)
-                    else:
-                        result = "error"
-                    db.execute("UPDATE queue SET state=? WHERE url=?", (result, url))
-                    db.commit()
-                    print(pilot, query, result, flush=True)
-                    FRAME.unlink(missing_ok=True)
-            if not partial:
-                break
-        browser.close()
+                        db.execute("UPDATE queue SET state=? WHERE url=?", (result, url))
+                        db.commit()
+                        print(pilot, query, result, flush=True)
+                        FRAME.unlink(missing_ok=True)
+                if not partial:
+                    break
+        finally:
+            try:
+                browser.close()
+            except fb.Error:
+                pass
 
 
 def supervise(expanded=False, hours=2):

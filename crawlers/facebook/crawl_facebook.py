@@ -15,6 +15,7 @@ from playwright.sync_api import Error, sync_playwright
 
 from crawlers.lez_hanoi.filter import matches
 from crawlers.lez_hanoi.pilots import PILOTS, window
+from crawlers.lez_hanoi.records import author_hash, ensure_columns
 
 PROJECT = Path(__file__).resolve().parents[2]
 ROOT = "https://www.facebook.com"
@@ -151,8 +152,26 @@ times => {
                 .map(a => a.href || '').find(href => /comment_id=/.test(href)) || '';
             parentId = parentLink ? new URL(parentLink, location.origin).searchParams.get('comment_id') || '' : '';
         }
+        const authorLink = [...block.querySelectorAll('a[href]')]
+            .filter(belongsToBlock)
+            .find(a => {
+                const rawHref = a.getAttribute('href') || '';
+                if (!rawHref || rawHref.startsWith('#') || /comment_id=|reply_comment_id=/.test(a.href || '')) return false;
+                try {
+                    const u = new URL(a.href, location.origin);
+                    return u.hostname === location.hostname && u.pathname && u.pathname !== '/' &&
+                        !/^\/(hashtag|photo|watch|reel|videos|groups)\//.test(u.pathname);
+                } catch { return false; }
+            });
+        const authorRaw = authorLink ? (() => {
+            const u = new URL(authorLink.href, location.origin);
+            return u.pathname === '/profile.php'
+                ? `${u.pathname}?id=${u.searchParams.get('id') || ''}`
+                : u.pathname.replace(/\/+$/, '');
+        })() : '';
         if (commentId) comments[commentId] = {comment_text: text, posted_at: postedAtRaw,
-            comment_id: commentId, parent_comment_id: parentId};
+            comment_id: commentId, parent_comment_id: parentId, author_raw: authorRaw,
+            parent_unresolved: nestedReply && !parentId};
     });
     window.__scrapedComments = comments;
     return Object.values(comments);
@@ -344,16 +363,40 @@ def capture(db, page, pilot, url, body, published, checkpoint=None, seen=None):
             pilot_id INTEGER, post_id TEXT, source_url TEXT, post_context TEXT,
             post_published_at TEXT, comment_id TEXT PRIMARY KEY, parent_comment_id TEXT,
             comment_text TEXT, posted_at TEXT, crawled_at TEXT)""")
+        ensure_columns(
+            db,
+            "comments",
+            (
+                ("author_key", "TEXT"),
+                ("comment_type", "TEXT"),
+                ("thread_id", "TEXT"),
+                ("reply_depth", "INTEGER"),
+                ("parent_unresolved", "INTEGER"),
+            ),
+        )
         quality_view(db)
         before = db.total_changes
         for item in items:
+            if len(item.get("comment_text", "")) > 8000:
+                continue
             stamp = item["posted_at"]
             if not start <= datetime.fromisoformat(stamp) < end:
                 continue
-            db.execute("INSERT OR IGNORE INTO comments VALUES (?,?,?,?,?,?,?,?,?,?)",
-                       (pilot, canonical_post_identity(url), url, body, published, item["comment_id"],
-                        item["parent_comment_id"] or None, item["comment_text"], stamp,
-                        datetime.now(start.tzinfo).isoformat()))
+            parent_id = item["parent_comment_id"] or None
+            comment_type = "reply" if parent_id else "top_level"
+            thread_id = parent_id or item["comment_id"]
+            reply_depth = 1 if parent_id else 0
+            db.execute(
+                """INSERT OR IGNORE INTO comments (
+                    pilot_id, post_id, source_url, post_context, post_published_at,
+                    comment_id, parent_comment_id, comment_text, posted_at, crawled_at,
+                    author_key, comment_type, thread_id, reply_depth, parent_unresolved
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (pilot, canonical_post_identity(url), url, body, published, item["comment_id"],
+                 parent_id, item["comment_text"], stamp, datetime.now(start.tzinfo).isoformat(),
+                 author_hash(item.get("author_raw", ""), "FB_HANDLE_SALT"),
+                 comment_type, thread_id, reply_depth, int(bool(item.get("parent_unresolved")))),
+            )
     if seen is not None:
         seen.update(item["comment_id"] for item in items)
     else:

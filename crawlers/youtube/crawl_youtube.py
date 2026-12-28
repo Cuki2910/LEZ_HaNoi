@@ -15,6 +15,7 @@ from urllib.error import HTTPError, URLError
 
 from crawlers.lez_hanoi.filter import matches
 from crawlers.lez_hanoi.pilots import PILOTS, QUERIES, window
+from crawlers.lez_hanoi.records import author_hash, ensure_columns
 
 DATA = Path(__file__).resolve().parents[2] / "data/youtube"
 BASE_URL = "https://www.googleapis.com/youtube/v3"
@@ -170,9 +171,14 @@ def discover(db, smoke, pilot, *, resume=False):
                         title, desc = s["title"], s.get("description", "")
                         candidate = matches(title=title, description=desc)
                         count = item.get("statistics", {}).get("commentCount")
-                        db.execute("""INSERT OR REPLACE INTO videos VALUES (?,?,?,?,?,?,?,?)""",
-                                   (vid, title, desc, s["publishedAt"], query, candidate,
-                                    count, datetime.now(UTC).isoformat()))
+                        db.execute(
+                            """INSERT OR REPLACE INTO videos (
+                                video_id, title, description, published_at, query,
+                                candidate, comment_count, crawled_at, channel_id
+                            ) VALUES (?,?,?,?,?,?,?,?,?)""",
+                            (vid, title, desc, s["publishedAt"], query, candidate,
+                             count, datetime.now(UTC).isoformat(), s.get("channelId")),
+                        )
                         if candidate:
                             print(vid, count, title)
             if resume:
@@ -184,6 +190,112 @@ def discover(db, smoke, pilot, *, resume=False):
             if smoke or not token:
                 break
     print("Đã kiểm tra", len(seen), "video riêng biệt")
+
+
+def discover_channels(db, pilot, *, min_videos=2, max_pages=3):
+    """Quét uploads playlist của kênh có >=min_videos ứng viên (rẻ gấp 100 lần search.list)."""
+    start, end = window(pilot)
+    with db:
+        db.execute("""CREATE TABLE IF NOT EXISTS channel_scans (
+            channel_id TEXT PRIMARY KEY, playlist_id TEXT, next_token TEXT,
+            done INTEGER DEFAULT 0, updated_at TEXT)""")
+    missing = [
+        r[0] for r in db.execute(
+            "SELECT video_id FROM videos WHERE candidate=1 AND (channel_id IS NULL OR channel_id='') LIMIT 50"
+        )
+    ]
+    if missing:
+        data = _api_get("videos", part="snippet", id=",".join(missing))
+        with db:
+            for item in data.get("items", []):
+                cid = item.get("snippet", {}).get("channelId")
+                if cid:
+                    db.execute("UPDATE videos SET channel_id=? WHERE video_id=?", (cid, item["id"]))
+    row = db.execute(
+        """SELECT v.channel_id, cs.playlist_id, cs.next_token
+           FROM videos v
+           LEFT JOIN channel_scans cs ON cs.channel_id = v.channel_id
+           WHERE v.candidate=1 AND v.channel_id IS NOT NULL AND v.channel_id != ''
+             AND coalesce(cs.done, 0) = 0
+           GROUP BY v.channel_id
+           HAVING count(*) >= ?
+           ORDER BY count(*) DESC, v.channel_id
+           LIMIT 1""",
+        (min_videos,),
+    ).fetchone()
+    if not row:
+        return 0
+    cid, playlist_id, token = row
+    now_iso = datetime.now(UTC).isoformat()
+    if not playlist_id:
+        data = _api_get("channels", part="contentDetails", id=cid)
+        items = data.get("items", [])
+        if not items:
+            with db:
+                db.execute(
+                    "INSERT OR REPLACE INTO channel_scans VALUES (?,?,?,?,?)",
+                    (cid, None, None, 1, now_iso),
+                )
+            return 0
+        playlist_id = items[0]["contentDetails"]["relatedPlaylists"]["uploads"]
+    known = {r[0] for r in db.execute("SELECT video_id FROM videos")}
+    new_ids = []
+    done = False
+    for _ in range(max_pages):
+        params = dict(part="snippet", playlistId=playlist_id, maxResults=50)
+        if token:
+            params["pageToken"] = token
+        batch, token = fetch_page("playlistItems", **params)
+        if not batch:
+            done = True
+            break
+        all_older = True
+        parsed_any = False
+        for item in batch:
+            s = item.get("snippet", {})
+            vid = s.get("resourceId", {}).get("videoId")
+            pub_raw = s.get("publishedAt")
+            if not pub_raw:
+                all_older = False
+                continue
+            pub = datetime.fromisoformat(pub_raw)
+            parsed_any = True
+            if pub >= start:
+                all_older = False
+            if start <= pub < end and vid and vid not in known:
+                known.add(vid)
+                new_ids.append(vid)
+        if not token or (parsed_any and all_older):
+            done = True
+            break
+    inserted = 0
+    for i in range(0, len(new_ids), 50):
+        chunk = new_ids[i:i + 50]
+        data = _api_get("videos", part="snippet,statistics", id=",".join(chunk))
+        with db:
+            for item in data.get("items", []):
+                vid, s = item["id"], item["snippet"]
+                if not start <= datetime.fromisoformat(s["publishedAt"]) < end:
+                    continue
+                title, desc = s["title"], s.get("description", "")
+                candidate = matches(title=title, description=desc)
+                count = item.get("statistics", {}).get("commentCount")
+                before = db.total_changes
+                db.execute(
+                    """INSERT OR IGNORE INTO videos (
+                        video_id, title, description, published_at, query,
+                        candidate, comment_count, crawled_at, channel_id
+                    ) VALUES (?,?,?,?,?,?,?,?,?)""",
+                    (vid, title, desc, s["publishedAt"], f"channel:{cid}",
+                     candidate, count, datetime.now(UTC).isoformat(), s.get("channelId")),
+                )
+                inserted += db.total_changes - before
+    with db:
+        db.execute(
+            "INSERT OR REPLACE INTO channel_scans VALUES (?,?,?,?,?)",
+            (cid, playlist_id, None if done else token, int(done), datetime.now(UTC).isoformat()),
+        )
+    return inserted
 
 
 def open_db(path):
@@ -198,6 +310,17 @@ def open_db(path):
             parent_comment_id TEXT, comment_text TEXT, posted_at TEXT,
             likes_count INTEGER, crawled_at TEXT);
     """)
+    ensure_columns(db, "videos", (("channel_id", "TEXT"),))
+    ensure_columns(
+        db,
+        "comments",
+        (
+            ("author_key", "TEXT"),
+            ("comment_type", "TEXT"),
+            ("thread_id", "TEXT"),
+            ("reply_depth", "INTEGER"),
+        ),
+    )
     return db
 
 
@@ -206,9 +329,21 @@ def save_comment(db, vid, item, parent=None):
     # comments.list có thể chỉ trả parentId cho phản hồi.
     if s.get("parentId") != parent or s.get("videoId", vid if parent else None) != vid:
         raise ValueError("Bình luận không khớp video hoặc bình luận gốc")
-    db.execute("INSERT OR REPLACE INTO comments VALUES (?,?,?,?,?,?,?)",
-               (item["id"], vid, s.get("parentId"), s["textDisplay"], s["publishedAt"],
-                s.get("likeCount", 0), datetime.now(UTC).isoformat()))
+    parent_id = s.get("parentId")
+    author_channel = s.get("authorChannelId")
+    raw_author = author_channel.get("value", "") if isinstance(author_channel, dict) else ""
+    comment_type = "reply" if parent_id else "top_level"
+    thread_id = parent_id or item["id"]
+    reply_depth = 1 if parent_id else 0
+    db.execute(
+        """INSERT OR REPLACE INTO comments (
+            comment_id, video_id, parent_comment_id, comment_text, posted_at,
+            likes_count, crawled_at, author_key, comment_type, thread_id, reply_depth
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+        (item["id"], vid, parent_id, s["textDisplay"], s["publishedAt"],
+         s.get("likeCount", 0), datetime.now(UTC).isoformat(),
+         author_hash(raw_author, "YT_HANDLE_SALT"), comment_type, thread_id, reply_depth),
+    )
 
 
 def crawl_video(db, vid, smoke, pilot):

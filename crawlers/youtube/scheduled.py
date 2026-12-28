@@ -10,7 +10,7 @@ from pathlib import Path
 
 from cryptography.fernet import Fernet
 
-from .crawl_youtube import PILOTS, YouTubeAPIError, crawl_video, discover, open_db
+from .crawl_youtube import PILOTS, YouTubeAPIError, crawl_video, discover, discover_channels, open_db
 
 
 def collect(db, pilot, *, max_videos=15, budget_seconds=180):
@@ -64,6 +64,7 @@ def main():
             ) % len(PILOTS) == pilot - 1:
                 with open(os.devnull, "w") as sink, redirect_stdout(sink):
                     discover(db, False, pilot, resume=True)
+                    discover_channels(db, pilot)
                     collect(db, pilot)
                 print(f"Updated pilot {pilot}")
             count, candidates = db.execute("SELECT count(*), total(candidate) FROM videos").fetchone()
