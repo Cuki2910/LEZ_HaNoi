@@ -268,7 +268,7 @@ function renderYouTubeCloud(d) {
   const sub = d.status === 'crawling' || d.status === 'in_progress'
     ? `Đang chạy bước: <strong>${esc(d.active_step || 'khởi tạo')}</strong>`
     : d.active
-      ? `Lịch cron :13, :33, :53 · Kế tiếp ${esc(countdown(d.next_tick))}`
+      ? `Lịch cron mỗi 5 phút (:03–:58) · Kế tiếp ${esc(countdown(d.next_tick))}`
       : 'Lịch chạy tự động đang tắt'
 
   const dots = (d.runs || []).map(r => {

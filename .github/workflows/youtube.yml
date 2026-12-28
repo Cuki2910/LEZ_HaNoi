@@ -1,7 +1,7 @@
 name: YouTube pilot crawl
 on:
   schedule:
-    - cron: '13,33,53 * * * *'
+    - cron: '3,8,13,18,23,28,33,38,43,48,53,58 * * * *'
   workflow_dispatch:
     inputs:
       recovery:
@@ -34,6 +34,7 @@ jobs:
       - name: Search YouTube
         env:
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+          YOUTUBE_API_KEYS: ${{ secrets.YOUTUBE_API_KEYS }}
           YT_REVIEWED: ${{ vars.YT_REVIEWED }}
           RECOVERY: ${{ inputs.recovery }}
           YT_SNAPSHOT_KEY: ${{ secrets.YT_SNAPSHOT_KEY }}

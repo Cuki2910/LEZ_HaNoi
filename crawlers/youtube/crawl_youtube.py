@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import re
 import sqlite3
 import time
 import urllib.parse
@@ -18,37 +19,100 @@ from crawlers.lez_hanoi.pilots import PILOTS, QUERIES, window
 DATA = Path(__file__).resolve().parents[2] / "data/youtube"
 BASE_URL = "https://www.googleapis.com/youtube/v3"
 _last_call_at = 0.0
+_ROTATE_REASONS = {"quotaExceeded", "dailyLimitExceeded"}
+_KEY_SPLIT_RE = re.compile(r"[\s,;]+")
+_NUMBERED_KEY_RE = re.compile(r"^YOUTUBE_API_KEY_(\d+)$")
+_exhausted_keys: set[str] = set()
+_key_index = 0
+_key_index_initialized = False
 
 
 class YouTubeAPIError(Exception):
     pass
 
 
+def _load_api_keys() -> list[str]:
+    candidates: list[str] = []
+    multi = os.environ.get("YOUTUBE_API_KEYS", "")
+    if multi:
+        candidates.extend(_KEY_SPLIT_RE.split(multi))
+    single = os.environ.get("YOUTUBE_API_KEY", "")
+    if single:
+        candidates.append(single)
+    numbered = []
+    for name, value in os.environ.items():
+        match = _NUMBERED_KEY_RE.match(name)
+        if match and value:
+            numbered.append((int(match.group(1)), value))
+    numbered.sort(key=lambda item: item[0])
+    candidates.extend(value for _, value in numbered)
+
+    keys: list[str] = []
+    seen: set[str] = set()
+    for raw in candidates:
+        cleaned = raw.strip().strip('"').strip("'")
+        if cleaned and cleaned not in seen:
+            seen.add(cleaned)
+            keys.append(cleaned)
+    if not keys:
+        raise SystemExit("Thiếu YOUTUBE_API_KEY hoặc YOUTUBE_API_KEYS")
+    return keys
+
+
+def _next_available_key(keys: list[str]) -> tuple[int, str] | None:
+    total = len(keys)
+    for offset in range(total):
+        idx = (_key_index + offset) % total
+        key = keys[idx]
+        if key not in _exhausted_keys:
+            return idx, key
+    return None
+
+
 def _api_get(path, **params):
-    global _last_call_at
-    key = os.environ.get("YOUTUBE_API_KEY", "").strip()
-    if not key:
-        raise SystemExit("Thiếu YOUTUBE_API_KEY")
+    global _last_call_at, _key_index, _key_index_initialized
+    keys = _load_api_keys()
+    if not _key_index_initialized:
+        run_num = os.environ.get("GITHUB_RUN_NUMBER", "").strip()
+        _key_index = int(run_num) % len(keys) if run_num.isdecimal() else 0
+        _key_index_initialized = True
     url = f"{BASE_URL}/{path}?{urllib.parse.urlencode(params)}"
-    req = urllib.request.Request(url, headers={"X-Goog-Api-Key": key})
-    for attempt in range(3):
-        time.sleep(max(0, 3 - (time.monotonic() - _last_call_at)))
-        try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                return json.load(resp)
-        except HTTPError as exc:
-            if exc.code not in (408, 429, 500, 502, 503, 504):
-                error = json.load(exc)["error"]
-                reason = error.get("errors", [{}])[0].get("reason", error.get("status"))
-                raise YouTubeAPIError(reason) from None
-            if attempt == 2:
-                raise YouTubeAPIError(f"HTTP {exc.code}") from None
-        except (URLError, TimeoutError, ConnectionError):
-            if attempt == 2:
-                raise YouTubeAPIError("networkError") from None
-        finally:
-            _last_call_at = time.monotonic()
-        time.sleep(5 * 2**attempt)
+    while True:
+        picked = _next_available_key(keys)
+        if picked is None:
+            raise YouTubeAPIError("quotaExceeded")
+        idx, key = picked
+        req = urllib.request.Request(url, headers={"X-Goog-Api-Key": key})
+        rotated = False
+        for attempt in range(3):
+            time.sleep(max(0, 3 - (time.monotonic() - _last_call_at)))
+            try:
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    _key_index = idx
+                    return json.load(resp)
+            except HTTPError as exc:
+                if exc.code not in (408, 429, 500, 502, 503, 504):
+                    try:
+                        error = json.load(exc)["error"]
+                        reason = error.get("errors", [{}])[0].get("reason", error.get("status"))
+                    except (ValueError, KeyError, TypeError):
+                        reason = f"HTTP {exc.code}"
+                    if reason in _ROTATE_REASONS:
+                        _exhausted_keys.add(key)
+                        _key_index = (idx + 1) % len(keys)
+                        rotated = True
+                        break
+                    raise YouTubeAPIError(reason) from None
+                if attempt == 2:
+                    raise YouTubeAPIError(f"HTTP {exc.code}") from None
+            except (URLError, TimeoutError, ConnectionError):
+                if attempt == 2:
+                    raise YouTubeAPIError("networkError") from None
+            finally:
+                _last_call_at = time.monotonic()
+            time.sleep(5 * 2**attempt)
+        if not rotated:
+            raise YouTubeAPIError("quotaExceeded")
 
 
 def fetch_page(path, **params):

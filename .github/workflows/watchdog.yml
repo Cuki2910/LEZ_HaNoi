@@ -1,7 +1,7 @@
 name: Cloud watchdog
 on:
   schedule:
-    - cron: '7,27,47 * * * *'
+    - cron: '1,16,31,46 * * * *'
   workflow_dispatch:
 permissions:
   contents: read
@@ -37,17 +37,17 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           case "$status" in
             success)
-              if (( age > 2400 )); then
+              if (( age > 900 )); then
                 gh workflow run youtube.yml --ref main -f recovery=true
                 echo "- Action: requested one catch-up pilot" >> "$GITHUB_STEP_SUMMARY"
               fi ;;
             cancelled)
-              if (( age > 1200 )); then
+              if (( age > 600 )); then
                 gh workflow run youtube.yml --ref main -f recovery=true
-                echo "- Action: cancelled run older than 20m, requested catch-up pilot" >> "$GITHUB_STEP_SUMMARY"
+                echo "- Action: cancelled run older than 10m, requested catch-up pilot" >> "$GITHUB_STEP_SUMMARY"
               fi ;;
             in_progress|queued)
-              if (( age > 1500 )); then
+              if (( age > 1200 )); then
                 echo "::warning::YouTube run has been $status for $((age/60)) min."
                 echo "- Warning: $status for $((age/60)) min" >> "$GITHUB_STEP_SUMMARY"
               fi ;;

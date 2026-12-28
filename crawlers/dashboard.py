@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HOST = "127.0.0.1:8767"
 FB_DATA = ROOT / "data/facebook"
 YT_DATA = ROOT / "data/youtube"
-CRON_MINUTES = (13, 33, 53)
+CRON_MINUTES = (3, 8, 13, 18, 23, 28, 33, 38, 43, 48, 53, 58)
 
 _state_lock = Lock()
 _refresh_lock = Lock()
