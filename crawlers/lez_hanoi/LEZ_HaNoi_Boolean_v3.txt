@@ -1,0 +1,71 @@
+(
+  (
+    "Hà Nội" OR "Ha Noi" OR "Hanoi" OR "HN" OR "Thủ đô" OR
+    "Hoàn Kiếm" OR "Cửa Nam" OR "Hồ Gươm" OR "phố cổ Hà Nội" OR
+    "Vành đai 1" OR "Vành đai I" OR "Vành đai một" OR "VĐ1" OR "VĐ 1" OR "VD1" OR "Ring Road 1" OR
+    "#hanoi" OR "#hanoicity" OR "#hoankiem" OR "#cuanam" OR "#vanhdai1" OR "#vanhdai1hanoi"
+  )
+  AND
+  (
+    (
+      "vùng phát thải thấp" OR "khu vực phát thải thấp" OR "khu phát thải thấp" OR
+      "vùng khí thải thấp" OR "LEZ" OR "low emission zone" OR "low-emission zone" OR
+      "low emission zones" OR "#vungphatthaithap" OR "#lez"
+    )
+    OR
+    (
+      (
+        "cấm" OR "hạn chế" OR "không cho vào" OR "không cho đi" OR
+        "không được vào" OR "không được đi vào" OR "không được lưu thông" OR
+        "dừng lưu thông" OR "ngừng lưu thông" OR "ngừng hoạt động" OR "dừng hoạt động" OR
+        "loại bỏ" OR "rút khỏi" OR "ban" OR "bans" OR "restrict" OR "phase out"
+      )
+      AND
+      (
+        "xe xăng" OR "xe máy xăng" OR "xe máy chạy xăng" OR "xe chạy xăng" OR
+        "chạy xăng" OR "dùng xăng" OR "sử dụng xăng" OR "ô tô xăng" OR
+        "xe máy" OR "xe gắn máy" OR "mô tô" OR "xe ôm công nghệ" OR
+        "xe máy công nghệ" OR "xe công nghệ" OR "tài xế công nghệ" OR "shipper" OR
+        "nhiên liệu hóa thạch" OR "không đạt chuẩn khí thải" OR "không đạt mức khí thải" OR
+        "không đạt tiêu chuẩn khí thải" OR "petrol motorbike" OR "gasoline motorcycle" OR
+        "motorbike" OR "motorcycle" OR "#xexang" OR "#xemayxang" OR "#xemay"
+      )
+    )
+    OR
+    (
+      (
+        "Vành đai 1" OR "Vành đai I" OR "Vành đai một" OR "VĐ1" OR "VĐ 1" OR "VD1" OR
+        "Ring Road 1" OR "Hoàn Kiếm" OR "Cửa Nam" OR "Hồ Gươm" OR "phố cổ" OR
+        "khu vực 1" OR "khu vực 2" OR "khu vực 3" OR
+        "khu vực I" OR "khu vực II" OR "khu vực III" OR
+        "khu vực số 1" OR "khu vực số 2" OR "khu vực số 3" OR
+        "KV1" OR "KV2" OR "KV3" OR "KV 1" OR "KV 2" OR "KV 3" OR
+        "#khuvuc1" OR "#khuvuc2" OR "#khuvuc3" OR "#kv1" OR "#kv2" OR "#kv3" OR
+        "#vanhdai1" OR "#vanhdai1hanoi" OR "#hoankiem" OR "#cuanam"
+      )
+      AND
+      (
+        "xe xăng" OR "xe máy xăng" OR "chạy xăng" OR "xe công nghệ xăng" OR
+        "xe ôm công nghệ xăng" OR "nhiên liệu hóa thạch" OR "chuẩn khí thải" OR
+        "mức khí thải" OR "xe máy công nghệ" OR "xe ôm công nghệ" OR
+        "đổi xe" OR "đổi sang xe điện" OR "chuyển đổi phương tiện" OR
+        "thay xe xăng" OR "hỗ trợ đổi xe" OR "trợ giá xe điện" OR "hỗ trợ mua xe điện" OR
+        "xe buýt" OR "bãi gửi xe" OR "trạm sạc" OR "#xexang" OR "#xemayxang" OR "#doixedien"
+      )
+    )
+    OR
+    (
+      ("Chỉ thị 20" OR "Nghị quyết 57" OR "Quyết định 3273" OR "Nghị quyết 68")
+      AND
+      ("xe máy" OR "xe xăng" OR "xe điện" OR "khí thải" OR "chuyển đổi phương tiện")
+    )
+    OR
+    ("#camxexang" OR "#camxemay" OR "#camxemayxang" OR "#hanchexexang")
+  )
+)
+OR
+(
+  "#vungphatthaithaphanoi" OR "#lezhanoi" OR "#hanoilez" OR "#vungphatthaithapvanhdai1" OR
+  "#hanoicamxexang" OR "#camxexanghanoi" OR "#hanoicamxemay" OR "#camxemayhanoi" OR
+  "#hanoicamxemayxang" OR "#camxemayxanghanoi" OR "#camxexangvanhdai1" OR "#camxemayvanhdai1"
+)

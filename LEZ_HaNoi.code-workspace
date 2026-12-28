@@ -1,0 +1,7 @@
+{
+  "folders": [{ "path": "." }],
+  "settings": {
+    "python.defaultInterpreterPath": "${workspaceFolder}/.venv",
+    "search.exclude": { "data/**": true, ".secrets/**": true, ".venv/**": true }
+  }
+}

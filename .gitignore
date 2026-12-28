@@ -1,0 +1,16 @@
+.DS_Store
+.venv/
+__pycache__/
+.pytest_cache/
+.env
+.env.*
+!.env.example
+.secrets/
+*cookies*.txt
+*cookies*.json
+*storage_state*.json
+/data/
+*.log
+*.db
+*.sqlite*
+*.docx

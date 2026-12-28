@@ -1,0 +1,196 @@
+"""YouTube Data API v3, chuyển từ electric_bus sang LEZ Hà Nội."""
+import argparse
+import json
+import os
+import sqlite3
+import time
+import urllib.parse
+import urllib.request
+from contextlib import closing
+from datetime import UTC, datetime, timedelta
+from itertools import islice
+from pathlib import Path
+from urllib.error import HTTPError
+
+from crawlers.lez_hanoi.filter import matches
+
+DATA = Path(__file__).resolve().parents[2] / "data/youtube"
+QUERIES = (
+    "vùng phát thải thấp Hà Nội",
+    "cấm xe máy xăng Vành đai 1",
+    "LEZ Hà Nội",
+    "hạn chế xe xăng Hoàn Kiếm",
+    "Vành đai 1 hỗ trợ đổi xe",
+    "Chỉ thị 20 Hà Nội xe máy",
+    "#lezhanoi",
+    "#camxexanghanoi",
+)
+PILOTS = {
+    1: ("2024-12-12", (QUERIES[0], QUERIES[2])),
+    2: ("2025-07-12", ("cấm xe xăng Hà Nội", QUERIES[1])),
+    3: ("2026-07-01", ("thí điểm vùng phát thải thấp Hà Nội", QUERIES[3])),
+    4: ("2026-12-21", ("mở rộng vùng phát thải thấp Hà Nội", "xe ôm công nghệ xăng Hoàn Kiếm")),
+}
+BASE_URL = "https://www.googleapis.com/youtube/v3"
+_last_call_at = 0.0
+
+
+class YouTubeAPIError(Exception):
+    pass
+
+
+def _api_get(path, **params):
+    global _last_call_at
+    key = os.environ.get("YOUTUBE_API_KEY", "").strip()
+    if not key:
+        raise SystemExit("Thiếu YOUTUBE_API_KEY")
+    url = f"{BASE_URL}/{path}?{urllib.parse.urlencode(params)}"
+    req = urllib.request.Request(url, headers={"X-Goog-Api-Key": key})
+    time.sleep(max(0, 3 - (time.monotonic() - _last_call_at)))
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return json.load(resp)
+    except HTTPError as exc:
+        error = json.load(exc)["error"]
+        reason = error.get("errors", [{}])[0].get("reason", error.get("status"))
+        raise YouTubeAPIError(reason) from None
+    finally:
+        _last_call_at = time.monotonic()
+
+
+def pages(path, **params):
+    while True:
+        data = _api_get(path, **params)
+        yield data.get("items", [])
+        token = data.get("nextPageToken")
+        if not token:
+            return
+        if token == params.get("pageToken"):
+            raise YouTubeAPIError("repeatedPageToken")
+        params["pageToken"] = token
+
+
+def window(pilot):
+    start = datetime.fromisoformat(PILOTS[pilot][0] + "T00:00:00+07:00")
+    return start, start + timedelta(days=7)
+
+
+def discover(db, smoke, pilot):
+    start, end = window(pilot)
+    focus = PILOTS[pilot][1]
+    seen = set()
+    for query in focus if smoke else dict.fromkeys(focus + QUERIES):
+        results = pages("search", part="id", type="video", q=query, relevanceLanguage="vi",
+                        order="relevance" if smoke else "date", maxResults=25 if smoke else 50,
+                        publishedAfter=start.isoformat(), publishedBefore=end.isoformat())
+        for batch in results:
+            ids = [item["id"]["videoId"] for item in batch if item["id"]["videoId"] not in seen]
+            print(query, len(batch), "kết quả,", len(ids), "ID mới")
+            if ids:
+                data = _api_get("videos", part="snippet,statistics", id=",".join(ids))
+                with db:
+                    for item in data["items"]:
+                        vid, s = item["id"], item["snippet"]
+                        seen.add(vid)
+                        if not start <= datetime.fromisoformat(s["publishedAt"]) < end:
+                            continue
+                        title, desc = s["title"], s.get("description", "")
+                        candidate = matches(title=title, description=desc)
+                        count = item.get("statistics", {}).get("commentCount")
+                        db.execute("""INSERT OR REPLACE INTO videos VALUES (?,?,?,?,?,?,?,?)""",
+                                   (vid, title, desc, s["publishedAt"], query, candidate,
+                                    count, datetime.now(UTC).isoformat()))
+                        if candidate:
+                            print(vid, count, title)
+            if smoke:
+                break
+    print("Đã kiểm tra", len(seen), "video riêng biệt")
+
+
+def open_db(path):
+    db = sqlite3.connect(path)
+    db.executescript("""
+        PRAGMA foreign_keys = ON;
+        CREATE TABLE IF NOT EXISTS videos (
+            video_id TEXT PRIMARY KEY, title TEXT, description TEXT, published_at TEXT,
+            query TEXT, candidate INTEGER, comment_count INTEGER, crawled_at TEXT);
+        CREATE TABLE IF NOT EXISTS comments (
+            comment_id TEXT PRIMARY KEY, video_id TEXT REFERENCES videos,
+            parent_comment_id TEXT, comment_text TEXT, posted_at TEXT,
+            likes_count INTEGER, crawled_at TEXT);
+    """)
+    return db
+
+
+def save_comment(db, vid, item, parent=None):
+    s = item["snippet"]
+    # comments.list có thể chỉ trả parentId cho phản hồi.
+    if s.get("parentId") != parent or s.get("videoId", vid if parent else None) != vid:
+        raise ValueError("Bình luận không khớp video hoặc bình luận gốc")
+    db.execute("INSERT OR REPLACE INTO comments VALUES (?,?,?,?,?,?,?)",
+               (item["id"], vid, s.get("parentId"), s["textDisplay"], s["publishedAt"],
+                s.get("likeCount", 0), datetime.now(UTC).isoformat()))
+
+
+def crawl_video(db, vid, smoke, pilot):
+    start, end = window(pilot)
+    row = db.execute("SELECT published_at FROM videos WHERE video_id=? AND candidate=1", (vid,)).fetchone()
+    if not row or not start <= datetime.fromisoformat(row[0]) < end:
+        raise ValueError(f"{vid} không thuộc danh sách ứng viên pilot {pilot}")
+    threads = pages("commentThreads", videoId=vid, part="snippet", textFormat="plainText",
+                    maxResults=20 if smoke else 100)
+    for batch in islice(threads, 1 if smoke else None):
+        for thread in batch:
+            s = thread["snippet"]
+            top = s["topLevelComment"]
+            if not start <= datetime.fromisoformat(top["snippet"]["publishedAt"]) < end:
+                continue
+            with db:
+                save_comment(db, vid, top)
+            if s.get("totalReplyCount"):
+                replies = pages("comments", parentId=top["id"], part="snippet",
+                                textFormat="plainText", maxResults=100)
+                for group in islice(replies, 1 if smoke else None):
+                    with db:
+                        for reply in group:
+                            if start <= datetime.fromisoformat(reply["snippet"]["publishedAt"]) < end:
+                                save_comment(db, vid, reply, top["id"])
+    total, replies = db.execute(
+        "SELECT count(*), count(parent_comment_id) FROM comments WHERE video_id=?", (vid,)
+    ).fetchone()
+    print(vid, total - replies, "bình luận gốc,", replies, "phản hồi trong DB")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--smoke", action="store_true", help="Chạy mẫu riêng cho từng pilot")
+    parser.add_argument("--pilot", type=int, choices=PILOTS, help="Mặc định tìm cả bốn pilot")
+    actions = parser.add_subparsers(dest="action", required=True)
+    actions.add_parser("search", help="Tìm ứng viên LEZ")
+    collect = actions.add_parser("comments", help="Lấy bình luận cho video đã duyệt")
+    collect.add_argument("video_ids", nargs="+")
+    args = parser.parse_args()
+    if args.action == "comments" and not args.pilot:
+        parser.error("Cần chọn --pilot khi lấy bình luận")
+    for pilot in [args.pilot] if args.pilot else PILOTS:
+        folder = DATA / f"pilot_{pilot}"
+        folder.mkdir(parents=True, exist_ok=True)
+        print(f"Pilot {pilot} từ {PILOTS[pilot][0]}")
+        with closing(open_db(folder / ("smoke.sqlite" if args.smoke else "lez.sqlite"))) as db:
+            if args.action == "search":
+                discover(db, args.smoke, pilot)
+                continue
+            for vid in args.video_ids:
+                try:
+                    crawl_video(db, vid, args.smoke, pilot)
+                except YouTubeAPIError as exc:
+                    if str(exc) not in {"commentsDisabled", "videoNotFound"}:
+                        raise
+                    print(vid, exc)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, YouTubeAPIError, sqlite3.Error) as exc:
+        raise SystemExit(f"YouTube: {exc}") from None
