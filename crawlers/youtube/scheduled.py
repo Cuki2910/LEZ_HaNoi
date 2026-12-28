@@ -53,7 +53,8 @@ def main():
                            (SELECT video_id FROM videos WHERE crawled_at < ?)""",
                            (cutoff.isoformat(), cutoff.isoformat()))
                 db.execute("DELETE FROM videos WHERE crawled_at < ?", (cutoff.isoformat(),))
-            if os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch" or (
+            manual = os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch"
+            if (manual and os.getenv("RECOVERY") != "true") or (
                 int(os.environ["GITHUB_RUN_NUMBER"]) - 1
             ) % len(PILOTS) == pilot - 1:
                 with open(os.devnull, "w") as sink, redirect_stdout(sink):

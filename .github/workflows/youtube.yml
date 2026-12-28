@@ -3,6 +3,11 @@ on:
   schedule:
     - cron: '13,33,53 * * * *'
   workflow_dispatch:
+    inputs:
+      recovery:
+        description: Run one pilot for a missed scheduled tick
+        type: boolean
+        default: false
 concurrency: youtube-pilots
 permissions:
   contents: read
@@ -30,6 +35,7 @@ jobs:
         env:
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           YT_REVIEWED: ${{ vars.YT_REVIEWED }}
+          RECOVERY: ${{ inputs.recovery }}
           YT_SNAPSHOT_KEY: ${{ secrets.YT_SNAPSHOT_KEY }}
         run: /usr/bin/python3 -m crawlers.youtube.scheduled
       - uses: actions/upload-artifact@v4

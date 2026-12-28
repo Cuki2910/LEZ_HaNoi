@@ -10,7 +10,7 @@ from contextlib import closing
 from datetime import UTC, datetime
 from itertools import islice
 from pathlib import Path
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 from crawlers.lez_hanoi.filter import matches
 from crawlers.lez_hanoi.pilots import PILOTS, QUERIES, window
@@ -31,16 +31,24 @@ def _api_get(path, **params):
         raise SystemExit("Thiếu YOUTUBE_API_KEY")
     url = f"{BASE_URL}/{path}?{urllib.parse.urlencode(params)}"
     req = urllib.request.Request(url, headers={"X-Goog-Api-Key": key})
-    time.sleep(max(0, 3 - (time.monotonic() - _last_call_at)))
-    try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            return json.load(resp)
-    except HTTPError as exc:
-        error = json.load(exc)["error"]
-        reason = error.get("errors", [{}])[0].get("reason", error.get("status"))
-        raise YouTubeAPIError(reason) from None
-    finally:
-        _last_call_at = time.monotonic()
+    for attempt in range(3):
+        time.sleep(max(0, 3 - (time.monotonic() - _last_call_at)))
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return json.load(resp)
+        except HTTPError as exc:
+            if exc.code not in (408, 429, 500, 502, 503, 504):
+                error = json.load(exc)["error"]
+                reason = error.get("errors", [{}])[0].get("reason", error.get("status"))
+                raise YouTubeAPIError(reason) from None
+            if attempt == 2:
+                raise YouTubeAPIError(f"HTTP {exc.code}") from None
+        except (URLError, TimeoutError, ConnectionError):
+            if attempt == 2:
+                raise YouTubeAPIError("networkError") from None
+        finally:
+            _last_call_at = time.monotonic()
+        time.sleep(5 * 2**attempt)
 
 
 def fetch_page(path, **params):
