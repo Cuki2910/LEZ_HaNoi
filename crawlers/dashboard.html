@@ -24,6 +24,8 @@
   --amber-bar:#d97706;
   --teal-bar:#177c64;
   --slate-bar:#9aa8a4;
+  --fb:#d9622b;
+  --yt:#2563eb;
 }
 body{
   margin:0;
@@ -64,7 +66,7 @@ h1{font:normal clamp(26px,4vw,38px)/1.1 Georgia,serif;letter-spacing:-.8px;margi
   color:var(--muted);font-weight:700;
 }
 .group-head span.line{flex:1;height:1px;background:var(--line)}
-.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:12px}
 article,figure{
   background:var(--surface);border-radius:16px;border:1px solid var(--line);
   padding:16px 18px;margin:0;
@@ -141,6 +143,26 @@ td.bad{color:var(--err);font-weight:600}
 td.muted{color:#819494}
 tfoot td{border-top:2px solid var(--line);font-weight:700;background:#f8faf8}
 .hidden{display:none!important}
+.chart-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.chart-legend{display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:12px;color:#314b4c;margin:4px 0 10px}
+.legend-item{display:inline-flex;align-items:center;gap:6px}
+.legend-key{display:inline-block;width:14px;height:0;border-top:2.5px solid;border-radius:2px}
+.legend-item strong{font-weight:700;color:var(--ink)}
+.legend-item small{color:var(--muted);font-size:11.5px}
+.chart-box{position:relative;width:100%;min-height:240px}
+.chart-box svg{display:block;width:100%;height:auto;touch-action:none}
+.chart-box svg text{font:11px "Avenir Next","Helvetica Neue",system-ui,sans-serif;fill:var(--muted)}
+.chart-empty{padding:44px 12px;text-align:center;color:var(--muted);font-size:13px}
+.tip{
+  position:absolute;pointer-events:none;background:var(--surface);border:1px solid var(--line);
+  border-radius:10px;padding:7px 10px;box-shadow:0 6px 20px rgba(20,47,51,.14);
+  font-size:12px;white-space:nowrap;z-index:10;display:none;
+}
+.tip .tip-head{font-size:11px;color:var(--muted);margin-bottom:4px}
+.tip .tip-row{display:flex;align-items:center;gap:6px;margin:2px 0}
+.tbl-scroll{max-height:280px;overflow:auto;border-top:1px solid var(--line-soft)}
+.tbl-scroll table{min-width:460px;font-size:12px}
+.tbl-scroll th,.tbl-scroll td{padding:6px 8px}
 footer{
   display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
   margin-top:16px;font-size:11.5px;color:var(--muted);
@@ -182,6 +204,24 @@ footer{
       <article id="facebook_local"></article>
     </section>
   </div>
+
+  <figure id="growthCard">
+    <div class="table-head">
+      <figcaption>Tốc độ tăng bình luận (từ đầu khoảng)</figcaption>
+      <div class="chart-controls">
+        <div class="seg" id="rangeSeg" role="group" aria-label="Khoảng thời gian biểu đồ">
+          <button type="button" data-range="1h">1 giờ</button>
+          <button type="button" data-range="6h" class="active">6 giờ</button>
+          <button type="button" data-range="24h">24 giờ</button>
+          <button type="button" data-range="all">Tất cả</button>
+        </div>
+        <button type="button" class="refresh-btn" id="toggleChartTbl">Xem bảng</button>
+      </div>
+    </div>
+    <div class="chart-legend" id="growthLegend"></div>
+    <div class="chart-box" id="growthChart"></div>
+    <div class="tbl-scroll hidden" id="growthTblWrap"></div>
+  </figure>
 
   <figure>
     <div class="table-head">
@@ -232,14 +272,171 @@ const countdown = ms => {
 const sumField = (rows, k) => Object.values(rows || {}).reduce((acc, r) => acc + (Number(r?.[k]) || 0), 0)
 
 let scope = 'all'
+let chartRange = '6h'
+let showChartTable = false
+let hoveringChart = false
 let latestData = null
 
 function setScope(next) {
   scope = next
-  document.querySelectorAll('.seg button').forEach(btn => btn.classList.toggle('active', btn.dataset.scope === next))
+  document.querySelectorAll('[data-scope]').forEach(btn => btn.classList.toggle('active', btn.dataset.scope === next))
   document.getElementById('cloudGroup').classList.toggle('hidden', next === 'local')
   document.getElementById('localGroup').classList.toggle('hidden', next === 'cloud')
   if (latestData) render(latestData)
+}
+
+const fmtShortTime = (t, showDate) => {
+  if (!t) return '—'
+  const d = new Date(t)
+  if (Number.isNaN(d.getTime())) return '—'
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit',
+    day: '2-digit', month: '2-digit', hour12: false
+  }).formatToParts(d)
+  const g = k => parts.find(p => p.type === k)?.value || ''
+  return showDate ? `${g('hour')}:${g('minute')} ${g('day')}/${g('month')}` : `${g('hour')}:${g('minute')}`
+}
+
+function activeSeriesDefs() {
+  const all = [
+    { key: 'facebook', name: 'Facebook Local', color: '#d9622b' },
+    { key: 'youtube', name: 'YouTube Cloud', color: '#2563eb' },
+  ]
+  if (scope === 'cloud') return all.filter(s => s.key === 'youtube')
+  if (scope === 'local') return all.filter(s => s.key === 'facebook')
+  return all
+}
+
+function renderGrowth(g) {
+  const legend = document.getElementById('growthLegend')
+  const host = document.getElementById('growthChart')
+  const tblWrap = document.getElementById('growthTblWrap')
+  if (!g || !Array.isArray(g.times) || !g.times.length) {
+    legend.innerHTML = ''
+    host.innerHTML = '<div class="chart-empty">Chưa có đủ dữ liệu thời gian để vẽ biểu đồ.</div>'
+    tblWrap.innerHTML = ''
+    return
+  }
+  const sers = activeSeriesDefs()
+  legend.innerHTML = sers.map(s => {
+    const delta = g.window_delta?.[s.key] ?? 0
+    const rate = g.recent_per_hour?.[s.key] ?? 0
+    return `<span class="legend-item">
+      <span class="legend-key" style="border-color:${s.color}"></span>
+      <span>${esc(s.name)}</span>
+      <strong>+${num(delta)}</strong>
+      <small>(~${num(rate)}/giờ · 15p gần nhất)</small>
+    </span>`
+  }).join('')
+
+  if (hoveringChart && !showChartTable) return
+
+  const xs = g.times
+  const deltas = {}
+  let hi = 1
+  for (const s of sers) {
+    const base = g.base?.[s.key] ?? 0
+    const arr = (g.series?.[s.key] || []).map(v => Math.max(0, v - base))
+    deltas[s.key] = arr
+    for (const v of arr) if (v > hi) hi = v
+  }
+  hi = Math.ceil(hi * 1.1)
+
+  const W = Math.max(320, host.clientWidth || 720)
+  const H = 240
+  const pad = { l: 50, r: 16, t: 12, b: 28 }
+  const iw = W - pad.l - pad.r
+  const ih = H - pad.t - pad.b
+  const spanMs = xs[xs.length - 1] - xs[0]
+  const showDate = spanMs > 864e5 || g.range === '24h' || g.range === 'all'
+  const X = i => pad.l + (xs.length > 1 ? (i / (xs.length - 1)) * iw : iw)
+  const Y = v => pad.t + ih - (v / hi) * ih
+
+  const NS = 'http://www.w3.org/2000/svg'
+  const sv = (tag, attrs, text) => {
+    const node = document.createElementNS(NS, tag)
+    for (const k in attrs) node.setAttribute(k, attrs[k])
+    if (text != null) node.textContent = text
+    return node
+  }
+  const svg = sv('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Biểu đồ tốc độ tăng bình luận' })
+  for (let i = 0; i <= 4; i++) {
+    const v = Math.round((hi * i) / 4)
+    const y = Y(v)
+    svg.append(
+      sv('line', { x1: pad.l, x2: W - pad.r, y1: y, y2: y, stroke: i ? '#e8ede8' : '#b9ccc3', 'stroke-width': 1 }),
+      sv('text', { x: pad.l - 8, y: y + 4, 'text-anchor': 'end' }, num(v))
+    )
+  }
+  const tickCount = Math.min(4, xs.length - 1)
+  for (let i = 0; i <= tickCount; i++) {
+    const idx = tickCount ? Math.round((i * (xs.length - 1)) / tickCount) : 0
+    svg.append(
+      sv('text', {
+        x: X(idx), y: H - 8,
+        'text-anchor': i === 0 ? 'start' : i === tickCount ? 'end' : 'middle'
+      }, fmtShortTime(xs[idx], showDate))
+    )
+  }
+  for (const s of sers) {
+    const pts = deltas[s.key].map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(' ')
+    svg.append(sv('polyline', {
+      points: pts, fill: 'none', stroke: s.color,
+      'stroke-width': 2.2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round'
+    }))
+  }
+  const cross = sv('line', { y1: pad.t, y2: pad.t + ih, stroke: '#9aa8a4', 'stroke-width': 1, 'stroke-dasharray': '3,3', visibility: 'hidden' })
+  const dots = sers.map(s => sv('circle', { r: 4, fill: s.color, stroke: '#ffffff', 'stroke-width': 2, visibility: 'hidden' }))
+  svg.append(cross, ...dots)
+  const hit = sv('rect', { x: pad.l, y: pad.t, width: iw, height: ih, fill: 'transparent' })
+  svg.append(hit)
+
+  const tip = document.createElement('div')
+  tip.className = 'tip'
+  host.replaceChildren(svg, tip)
+
+  hit.addEventListener('pointermove', e => {
+    hoveringChart = true
+    const rect = svg.getBoundingClientRect()
+    const px = ((e.clientX - rect.left) / rect.width) * W
+    const ratio = Math.max(0, Math.min(1, (px - pad.l) / iw))
+    const idx = Math.round(ratio * (xs.length - 1))
+    const cx = X(idx)
+    cross.setAttribute('x1', cx)
+    cross.setAttribute('x2', cx)
+    cross.setAttribute('visibility', 'visible')
+    sers.forEach((s, k) => {
+      dots[k].setAttribute('cx', cx)
+      dots[k].setAttribute('cy', Y(deltas[s.key][idx]))
+      dots[k].setAttribute('visibility', 'visible')
+    })
+    const rowsHtml = sers.map(s => {
+      const dVal = deltas[s.key][idx]
+      const totVal = g.series?.[s.key]?.[idx] ?? 0
+      return `<div class="tip-row"><span class="legend-key" style="border-color:${s.color}"></span><b>+${num(dVal)}</b><span>(tổng ${num(totVal)}) · ${esc(s.name)}</span></div>`
+    }).join('')
+    tip.innerHTML = `<div class="tip-head">${esc(fmtShortTime(xs[idx], true))} (UTC+7)</div>${rowsHtml}`
+    tip.style.display = 'block'
+    const hostRect = host.getBoundingClientRect()
+    let left = e.clientX - hostRect.left + 14
+    if (left + tip.offsetWidth > hostRect.width) left = e.clientX - hostRect.left - tip.offsetWidth - 14
+    tip.style.left = Math.max(0, left) + 'px'
+    tip.style.top = Math.max(0, e.clientY - hostRect.top - 10) + 'px'
+  })
+  hit.addEventListener('pointerleave', () => {
+    hoveringChart = false
+    tip.style.display = 'none'
+    cross.setAttribute('visibility', 'hidden')
+    dots.forEach(dot => dot.setAttribute('visibility', 'hidden'))
+  })
+
+  const headCols = sers.map(s => `<th class="col-num">${esc(s.name)}</th>`).join('')
+  const bodyRows = xs.slice().reverse().map((t, revI) => {
+    const i = xs.length - 1 - revI
+    const cells = sers.map(s => `<td class="col-num">+${num(deltas[s.key][i])} <span style="color:var(--muted)">(${num(g.series?.[s.key]?.[i] ?? 0)})</span></td>`).join('')
+    return `<tr><td class="col-label">${esc(fmtShortTime(t, true))}</td>${cells}</tr>`
+  }).join('')
+  tblWrap.innerHTML = `<table><thead><tr><th class="col-label">Giờ (UTC+7)</th>${headCols}</tr></thead><tbody>${bodyRows}</tbody></table>`
 }
 
 function renderYouTubeCloud(d) {
@@ -436,6 +633,7 @@ function render(data) {
   latestData = data
   renderYouTubeCloud(data.youtube_cloud)
   renderFacebookLocal(data.facebook_local)
+  renderGrowth(data.growth)
   renderTable(data)
 
   const sync = document.getElementById('sync')
@@ -457,7 +655,7 @@ function render(data) {
 async function fetchStatus() {
   const sync = document.getElementById('sync')
   try {
-    const res = await fetch('/status')
+    const res = await fetch('/status?range=' + encodeURIComponent(chartRange))
     if (!res.ok) throw new Error('HTTP ' + res.status)
     render(await res.json())
   } catch {
@@ -466,9 +664,26 @@ async function fetchStatus() {
   }
 }
 
-document.querySelectorAll('.seg button').forEach(btn => {
+document.querySelectorAll('[data-scope]').forEach(btn => {
   btn.addEventListener('click', () => setScope(btn.dataset.scope))
 })
+document.querySelectorAll('[data-range]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    chartRange = btn.dataset.range
+    document.querySelectorAll('[data-range]').forEach(b => b.classList.toggle('active', b === btn))
+    hoveringChart = false
+    fetchStatus()
+  })
+})
+document.getElementById('toggleChartTbl').addEventListener('click', e => {
+  showChartTable = !showChartTable
+  document.getElementById('growthChart').classList.toggle('hidden', showChartTable)
+  document.getElementById('growthTblWrap').classList.toggle('hidden', !showChartTable)
+  e.currentTarget.textContent = showChartTable ? 'Xem biểu đồ' : 'Xem bảng'
+})
+new ResizeObserver(() => {
+  if (latestData?.growth && !showChartTable) renderGrowth(latestData.growth)
+}).observe(document.getElementById('growthChart'))
 document.getElementById('refreshBtn').addEventListener('click', async e => {
   const btn = e.currentTarget
   btn.disabled = true

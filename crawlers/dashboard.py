@@ -1,7 +1,8 @@
 """uv run --with cryptography python -m crawlers.dashboard"""
+from bisect import bisect_left, bisect_right
 from collections import Counter
 from contextlib import closing
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -12,6 +13,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from threading import Event, Lock, Thread
 import time
+from urllib.parse import parse_qs, urlparse
 import zlib
 
 from cryptography.fernet import Fernet
@@ -22,12 +24,71 @@ ROOT = Path(__file__).resolve().parents[1]
 HOST = "127.0.0.1:8767"
 FB_DATA = ROOT / "data/facebook"
 CRON_MINUTES = (3, 8, 13, 18, 23, 28, 33, 38, 43, 48, 53, 58)
+VN_TZ = timezone(timedelta(hours=7))
+CHART_RANGES = {"1h": 3600, "6h": 6 * 3600, "24h": 24 * 3600}
 
 _state_lock = Lock()
 _refresh_lock = Lock()
 _last_refresh = 0.0
 _state: dict = {}
+_timestamps: dict[str, tuple[float, ...]] = {"facebook": (), "youtube": ()}
 _wake_events: dict[str, Event] = {}
+
+
+def _parse_ts_sec(text: str | None) -> float | None:
+    if not text:
+        return None
+    try:
+        dt = datetime.fromisoformat(str(text).strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=VN_TZ)
+    return dt.astimezone(timezone.utc).timestamp()
+
+
+def _build_series(rng: str, now_sec: float | None = None) -> dict:
+    chosen = rng if rng in ("1h", "6h", "24h", "all") else "6h"
+    with _state_lock:
+        ts_map = {
+            "facebook": _timestamps.get("facebook", ()),
+            "youtube": _timestamps.get("youtube", ()),
+        }
+    now = now_sec if now_sec is not None else time.time()
+    if chosen in CHART_RANGES:
+        start = now - CHART_RANGES[chosen]
+    else:
+        earliest = [arr[0] for arr in ts_map.values() if arr]
+        start = min(earliest) if earliest else (now - 3600.0)
+    start = min(start, now - 120.0)
+    n = 60
+    step = (now - start) / n
+    edges = [start + step * (i + 1) for i in range(n)]
+    base: dict[str, int] = {}
+    series: dict[str, list[int]] = {}
+    window_delta: dict[str, int] = {}
+    recent_per_hour: dict[str, int] = {}
+    totals: dict[str, int] = {}
+    cutoff_15m = now - 900.0
+    for p, arr in ts_map.items():
+        b = bisect_left(arr, start)
+        vals = [bisect_right(arr, edge) for edge in edges]
+        base[p] = b
+        series[p] = vals
+        window_delta[p] = vals[-1] - b
+        recent_per_hour[p] = (len(arr) - bisect_left(arr, cutoff_15m)) * 4
+        totals[p] = len(arr)
+    return {
+        "range": chosen,
+        "start": int(start * 1000),
+        "now": int(now * 1000),
+        "times": [int(edge * 1000) for edge in edges],
+        "base": base,
+        "series": series,
+        "window_delta": window_delta,
+        "recent_per_hour": recent_per_hour,
+        "totals": totals,
+    }
 
 
 def gh(*args):
@@ -79,6 +140,7 @@ def _table_names(db: sqlite3.Connection) -> set[str]:
 def counts(run):
     cipher = Fernet((ROOT / ".secrets/youtube.key").read_bytes().strip())
     rows = {}
+    ts_list: list[float] = []
     with TemporaryDirectory() as folder:
         gh("run", "download", str(run), "-n", "youtube-pilots", "-D", folder)
         for p in PILOTS:
@@ -95,6 +157,12 @@ def counts(run):
                     comments, replies = db.execute(
                         "SELECT count(*), count(parent_comment_id) FROM comments"
                     ).fetchone()
+                    for (crawled_at,) in db.execute(
+                        "SELECT crawled_at FROM comments WHERE crawled_at IS NOT NULL"
+                    ):
+                        parsed_ts = _parse_ts_sec(crawled_at)
+                        if parsed_ts is not None:
+                            ts_list.append(parsed_ts)
                 if "scans" in tables:
                     scanned = db.execute("SELECT count(*) FROM scans").fetchone()[0]
                 rows[str(p)] = {
@@ -105,7 +173,7 @@ def counts(run):
                     "replies": int(replies or 0),
                     "scanned": int(scanned or 0),
                 }
-    return rows
+    return rows, tuple(sorted(ts_list))
 
 
 def youtube_cloud():
@@ -165,6 +233,7 @@ def youtube_cloud():
         }
         for r in runs[:8]
     ]
+    yt_rows, yt_ts = counts(success["databaseId"]) if success else ({}, ())
     return {
         "active": active,
         "status": status,
@@ -174,8 +243,9 @@ def youtube_cloud():
         "id": latest.get("databaseId"),
         "sample": success.get("updatedAt") if success else None,
         "next_tick": _next_cron_tick_ms() if active else None,
-        "rows": counts(success["databaseId"]) if success else {},
+        "rows": yt_rows,
         "runs": history,
+        "_timestamps": yt_ts,
     }
 
 
@@ -192,6 +262,7 @@ def facebook_local():
     live = (status == "Đang chạy") and bool(at) and (time.time() - float(at) < 90)
 
     rows: dict = {}
+    fb_ts: list[float] = []
     watch_posts = 0
     watch_comments = 0
     latest_mtime = 0
@@ -253,6 +324,12 @@ def facebook_local():
                 ).fetchone()
                 checked = int(checked or 0)
                 replies = int(replies or 0)
+                for (crawled_at,) in db.execute(
+                    f"SELECT crawled_at FROM {comment_src} WHERE crawled_at IS NOT NULL"
+                ):
+                    parsed_ts = _parse_ts_sec(crawled_at)
+                    if parsed_ts is not None:
+                        fb_ts.append(parsed_ts)
 
         rows[str(p)] = {
             "db_name": db_path.name,
@@ -303,6 +380,7 @@ def facebook_local():
         "incidents_total": int(inc_counts.total()),
         "incidents": inc_counts.most_common(4),
         "rows": rows,
+        "_timestamps": tuple(sorted(fb_ts)),
     }
 
 
@@ -316,9 +394,16 @@ def poll(name, source, interval):
     event = _wake_events[name]
     while True:
         try:
-            fresh = dict(source(), checked=int(time.time() * 1000))
+            raw = source()
+            ts = raw.pop("_timestamps", None)
+            fresh = dict(raw, checked=int(time.time() * 1000))
             with _state_lock:
                 _state[name] = fresh
+                if ts is not None:
+                    if name == "youtube_cloud":
+                        _timestamps["youtube"] = tuple(ts)
+                    elif name == "facebook_local":
+                        _timestamps["facebook"] = tuple(ts)
         except Exception as exc:
             with _state_lock:
                 prev = dict(_state.get(name) or {})
@@ -355,11 +440,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.headers.get("Host") != HOST or self.headers.get("Sec-Fetch-Site") == "cross-site":
             return self.send_error(403)
-        path = self.path.split("?", 1)[0]
+        parsed = urlparse(self.path)
+        path = parsed.path
         if path == "/status":
+            rng = parse_qs(parsed.query).get("range", ["6h"])[0]
+            growth = _build_series(rng)
             with _state_lock:
                 payload = dict(
                     _state,
+                    growth=growth,
                     pilots=_pilots_meta(),
                     server_time=int(time.time() * 1000),
                 )
