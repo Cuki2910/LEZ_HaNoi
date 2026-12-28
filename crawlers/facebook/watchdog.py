@@ -19,6 +19,8 @@ CONTROL = DATA / "control"
 FRAME = DATA / "preview.jpg"
 PUBLIC = re.compile(r"^(Đã chia sẻ với Công khai|Công khai|Shared with Public|Public|Nhóm công khai)$", re.I)
 BROWSER_MAX_AGE_SECONDS = 30 * 60
+MAX_CONSECUTIVE_FAILURES = 3
+HEALTHY_RUN_SECONDS = 15 * 60
 
 
 def _should_recycle(started, page, max_age=BROWSER_MAX_AGE_SECONDS):
@@ -259,17 +261,20 @@ def run(expanded):
 
 
 def supervise(expanded=False, hours=2):
-    deadline = time.time() + hours * 3600
+    deadline = (time.time() + hours * 3600) if hours and hours > 0 else None
     DATA.mkdir(parents=True, exist_ok=True)
     CONTROL.unlink(missing_ok=True)
     FRAME.unlink(missing_ok=True)
-    for restart in range(3):
-        update(status="Khởi động", step="Chromium", restart=restart, expanded=expanded, deadline=deadline)
+    restarts = 0
+    consecutive_failures = 0
+    while True:
+        update(status="Khởi động", step="Chromium", restart=restarts, expanded=expanded, deadline=deadline)
+        started = time.monotonic()
         worker = Process(target=run, args=(expanded,))
         worker.start()
         while worker.is_alive():
             worker.join(1)
-            if time.time() >= deadline:
+            if deadline is not None and time.time() >= deadline:
                 atomic(CONTROL, b"stop")
             if command() == "stop" or time.time() - PROGRESS.stat().st_mtime > 80:
                 worker.terminate()
@@ -284,10 +289,16 @@ def supervise(expanded=False, hours=2):
         if worker.exitcode == 0:
             update(status="Đã chạy xong", step="Kiểm tra báo cáo")
             break
+        if time.monotonic() - started >= HEALTHY_RUN_SECONDS:
+            consecutive_failures = 0
+        else:
+            consecutive_failures += 1
+        if consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
+            update(status="Cần kiểm tra lỗi")
+            break
+        restarts += 1
         incident(json.loads(PROGRESS.read_text()).get("pilot"), "worker_restart")
         time.sleep(5)
-    else:
-        update(status="Cần kiểm tra lỗi")
     FRAME.unlink(missing_ok=True)
 
 
@@ -295,6 +306,9 @@ if __name__ == "__main__":
     os.umask(0o077)
     parser = argparse.ArgumentParser()
     parser.add_argument("--expanded", action="store_true")
-    parser.add_argument("--hours", type=int, choices=range(1, 25), default=2)
+    parser.add_argument("--hours", type=int, default=2,
+                        help="Số giờ chạy (0 = chạy liên tục tới khi xong hàng đợi)")
     args = parser.parse_args()
+    if args.hours < 0:
+        parser.error("--hours phải >= 0")
     supervise(args.expanded, args.hours)
