@@ -43,27 +43,48 @@ def _api_get(path, **params):
         _last_call_at = time.monotonic()
 
 
+def fetch_page(path, **params):
+    data = _api_get(path, **params)
+    token = data.get("nextPageToken")
+    if token and token == params.get("pageToken"):
+        raise YouTubeAPIError("repeatedPageToken")
+    return data.get("items", []), token
+
+
 def pages(path, **params):
     while True:
-        data = _api_get(path, **params)
-        yield data.get("items", [])
-        token = data.get("nextPageToken")
+        items, token = fetch_page(path, **params)
+        yield items
         if not token:
             return
-        if token == params.get("pageToken"):
-            raise YouTubeAPIError("repeatedPageToken")
         params["pageToken"] = token
 
 
-def discover(db, smoke, pilot):
+def discover(db, smoke, pilot, *, resume=False):
     start, end = window(pilot)
     focus = PILOTS[pilot][1]
     seen = set()
-    for query in focus if smoke else dict.fromkeys(focus + QUERIES):
-        results = pages("search", part="id", type="video", q=query, relevanceLanguage="vi",
-                        order="relevance" if smoke else "date", maxResults=25 if smoke else 50,
-                        publishedAfter=start.isoformat(), publishedBefore=end.isoformat())
-        for batch in results:
+    queries = focus if smoke else tuple(dict.fromkeys(focus + QUERIES))
+    token = None
+    selected = queries
+    if resume:
+        db.execute("CREATE TABLE IF NOT EXISTS cursor (query TEXT, token TEXT)")
+        row = db.execute("SELECT query, token FROM cursor").fetchone()
+        query, token = row if row and row[0] in queries else (queries[0], None)
+        selected = (query,)
+    for query in selected:
+        params = dict(part="id", type="video", q=query, relevanceLanguage="vi",
+                      order="relevance" if smoke else "date", maxResults=25 if smoke else 50,
+                      publishedAfter=start.isoformat(), publishedBefore=end.isoformat())
+        while True:
+            if token:
+                params["pageToken"] = token
+            try:
+                batch, token = fetch_page("search", **params)
+            except YouTubeAPIError as exc:
+                if not (resume and token and str(exc) == "invalidPageToken"):
+                    raise
+                batch, token = [], None
             ids = [item["id"]["videoId"] for item in batch if item["id"]["videoId"] not in seen]
             print(query, len(batch), "kết quả,", len(ids), "ID mới")
             if ids:
@@ -82,7 +103,13 @@ def discover(db, smoke, pilot):
                                     count, datetime.now(UTC).isoformat()))
                         if candidate:
                             print(vid, count, title)
-            if smoke:
+            if resume:
+                following = query if token else queries[(queries.index(query) + 1) % len(queries)]
+                with db:
+                    db.execute("DELETE FROM cursor")
+                    db.execute("INSERT INTO cursor VALUES (?,?)", (following, token))
+                return
+            if smoke or not token:
                 break
     print("Đã kiểm tra", len(seen), "video riêng biệt")
 

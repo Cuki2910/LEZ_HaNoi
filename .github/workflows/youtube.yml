@@ -1,0 +1,40 @@
+name: YouTube pilot crawl
+on:
+  schedule:
+    - cron: '13,33,53 * * * *'
+  workflow_dispatch:
+concurrency: youtube-pilots
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  crawl:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Restore last successful snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=$(gh run list -w youtube.yml -b main -s success -L 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [ -n "$last" ]; then
+            gh run download "$last" -n youtube-pilots -D snapshot
+            for p in 1 2 3 4; do test -s "snapshot/pilot_$p.enc"; done
+          fi
+      - name: Search YouTube
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+          YT_SNAPSHOT_KEY: ${{ secrets.YT_SNAPSHOT_KEY }}
+        run: /usr/bin/python3 -m crawlers.youtube.scheduled
+      - uses: actions/upload-artifact@v4
+        with:
+          name: youtube-pilots
+          path: snapshot/*.enc
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
