@@ -12,7 +12,7 @@ jobs:
   crawl:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,6 +29,7 @@ jobs:
       - name: Search YouTube
         env:
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+          YT_REVIEWED: ${{ vars.YT_REVIEWED }}
           YT_SNAPSHOT_KEY: ${{ secrets.YT_SNAPSHOT_KEY }}
         run: /usr/bin/python3 -m crawlers.youtube.scheduled
       - uses: actions/upload-artifact@v4

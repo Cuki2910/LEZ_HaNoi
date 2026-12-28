@@ -1,4 +1,5 @@
 """One search page per tick. Keep private snapshots out of public Actions logs."""
+import json
 import os
 import sys
 import zlib
@@ -8,7 +9,26 @@ from pathlib import Path
 
 from cryptography.fernet import Fernet
 
-from .crawl_youtube import PILOTS, discover, open_db
+from .crawl_youtube import PILOTS, YouTubeAPIError, crawl_video, discover, open_db
+
+
+def collect(db, pilot):
+    reviewed = json.loads(os.environ["YT_REVIEWED"])[str(pilot)]
+    db.execute("CREATE TABLE IF NOT EXISTS scans(video_id TEXT PRIMARY KEY, scanned_at TEXT)")
+    since = (datetime.now(UTC) - timedelta(days=7)).isoformat()
+    pending = db.execute("""
+        SELECT video_id FROM videos LEFT JOIN scans USING(video_id)
+        WHERE candidate=1 AND (scanned_at IS NULL OR scanned_at < ?)
+        ORDER BY scanned_at, comment_count DESC
+    """, (since,)).fetchall()
+    for vid in [v for v, in pending if v in reviewed][:3]:
+        try:
+            crawl_video(db, vid, False, pilot)
+        except YouTubeAPIError as exc:
+            if str(exc) not in {"videoNotFound", "commentsDisabled"}:
+                raise
+        with db:
+            db.execute("INSERT OR REPLACE INTO scans VALUES (?,?)", (vid, datetime.now(UTC).isoformat()))
 
 
 def main():
@@ -29,15 +49,21 @@ def main():
                 raise ValueError("Invalid snapshot")
             with db:
                 cutoff = datetime.now(UTC) - timedelta(days=26)
+                db.execute("""DELETE FROM comments WHERE crawled_at < ? OR video_id IN
+                           (SELECT video_id FROM videos WHERE crawled_at < ?)""",
+                           (cutoff.isoformat(), cutoff.isoformat()))
                 db.execute("DELETE FROM videos WHERE crawled_at < ?", (cutoff.isoformat(),))
             if os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch" or (
                 int(os.environ["GITHUB_RUN_NUMBER"]) - 1
             ) % len(PILOTS) == pilot - 1:
                 with open(os.devnull, "w") as sink, redirect_stdout(sink):
                     discover(db, False, pilot, resume=True)
+                    collect(db, pilot)
                 print(f"Updated pilot {pilot}")
             count, candidates = db.execute("SELECT count(*), total(candidate) FROM videos").fetchone()
-            print(f"Pilot {pilot}: {count} videos, {int(candidates)} candidates")
+            comments, replies = db.execute("SELECT count(*), count(parent_comment_id) FROM comments").fetchone()
+            assert not db.execute("PRAGMA foreign_key_check").fetchone()
+            print(f"Pilot {pilot}: {count} videos, {int(candidates)} candidates, {comments-replies} roots, {replies} replies")
             db.execute("VACUUM")
         sealed.write_bytes(cipher.encrypt(zlib.compress(path.read_bytes())))
 

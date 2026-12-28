@@ -144,7 +144,7 @@ def crawl_video(db, vid, smoke, pilot):
     row = db.execute("SELECT published_at FROM videos WHERE video_id=? AND candidate=1", (vid,)).fetchone()
     if not row or not start <= datetime.fromisoformat(row[0]) < end:
         raise ValueError(f"{vid} không thuộc danh sách ứng viên pilot {pilot}")
-    threads = pages("commentThreads", videoId=vid, part="snippet", textFormat="plainText",
+    threads = pages("commentThreads", videoId=vid, part="snippet,replies", textFormat="plainText",
                     maxResults=20 if smoke else 100)
     for batch in islice(threads, 1 if smoke else None):
         for thread in batch:
@@ -155,8 +155,9 @@ def crawl_video(db, vid, smoke, pilot):
             with db:
                 save_comment(db, vid, top)
             if s.get("totalReplyCount"):
-                replies = pages("comments", parentId=top["id"], part="snippet",
-                                textFormat="plainText", maxResults=100)
+                inline = thread.get("replies", {}).get("comments", [])
+                replies = [inline] if len(inline) == s["totalReplyCount"] else pages(
+                    "comments", parentId=top["id"], part="snippet", textFormat="plainText", maxResults=100)
                 for group in islice(replies, 1 if smoke else None):
                     with db:
                         for reply in group:
