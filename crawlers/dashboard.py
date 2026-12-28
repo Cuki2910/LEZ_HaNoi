@@ -21,7 +21,6 @@ from .lez_hanoi.pilots import PILOTS, window
 ROOT = Path(__file__).resolve().parents[1]
 HOST = "127.0.0.1:8767"
 FB_DATA = ROOT / "data/facebook"
-YT_DATA = ROOT / "data/youtube"
 CRON_MINUTES = (3, 8, 13, 18, 23, 28, 33, 38, 43, 48, 53, 58)
 
 _state_lock = Lock()
@@ -180,58 +179,6 @@ def youtube_cloud():
     }
 
 
-def youtube_local():
-    rows: dict = {}
-    has_lez = False
-    latest_mtime = 0
-    for p in PILOTS:
-        lez_path = YT_DATA / f"pilot_{p}/lez.sqlite"
-        smoke_path = YT_DATA / f"pilot_{p}/smoke.sqlite"
-        if lez_path.exists():
-            db_path = lez_path
-            has_lez = True
-        elif smoke_path.exists():
-            db_path = smoke_path
-        else:
-            rows[str(p)] = {
-                "videos": 0,
-                "candidates": 0,
-                "comments": 0,
-                "roots": 0,
-                "replies": 0,
-                "db_name": None,
-                "updated_at": None,
-            }
-            continue
-        mtime_ms = int(db_path.stat().st_mtime * 1000)
-        latest_mtime = max(latest_mtime, mtime_ms)
-        with closing(_open_ro(db_path)) as db:
-            tables = _table_names(db)
-            videos = candidates = comments = replies = 0
-            if "videos" in tables:
-                videos, candidates = db.execute(
-                    "SELECT count(*), coalesce(sum(candidate), 0) FROM videos"
-                ).fetchone()
-            if "comments" in tables:
-                comments, replies = db.execute(
-                    "SELECT count(*), count(parent_comment_id) FROM comments"
-                ).fetchone()
-            rows[str(p)] = {
-                "videos": int(videos or 0),
-                "candidates": int(candidates or 0),
-                "comments": int(comments or 0),
-                "roots": int((comments or 0) - (replies or 0)),
-                "replies": int(replies or 0),
-                "db_name": db_path.name,
-                "updated_at": mtime_ms,
-            }
-    return {
-        "dataset": "lez" if has_lez else "smoke",
-        "updated_at": latest_mtime or None,
-        "rows": rows,
-    }
-
-
 def facebook_local():
     progress_path = FB_DATA / "progress.json"
     progress = {}
@@ -361,7 +308,6 @@ def facebook_local():
 
 SOURCES = (
     ("youtube_cloud", youtube_cloud, 12),
-    ("youtube_local", youtube_local, 10),
     ("facebook_local", facebook_local, 5),
 )
 

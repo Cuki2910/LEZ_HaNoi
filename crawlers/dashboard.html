@@ -180,7 +180,6 @@ footer{
     <div class="group-head"><span>Local · Dữ liệu máy hiện tại</span><span class="line"></span></div>
     <section class="grid">
       <article id="facebook_local"></article>
-      <article id="youtube_local"></article>
     </section>
   </div>
 
@@ -193,7 +192,7 @@ footer{
   </figure>
 
   <footer>
-    <span>Giờ Hà Nội (UTC+7) · Tự làm mới: YouTube Cloud ~12s · Local ~5–10s</span>
+    <span>Giờ Hà Nội (UTC+7) · Tự làm mới: YouTube Cloud ~12s · Local ~5s</span>
     <span>Chỉ đọc dữ liệu SQLite (read-only) &amp; API cloud</span>
   </footer>
 </main>
@@ -359,38 +358,8 @@ function renderFacebookLocal(d) {
     </div>`
 }
 
-function renderYouTubeLocal(d) {
-  const el = document.getElementById('youtube_local')
-  if (!d?.checked) {
-    el.innerHTML = `<div class="card-top"><h2>YouTube</h2><span class="badge warn">${esc(d?.error ? 'Lỗi: ' + d.error : 'Đang tải…')}</span></div>`
-    return
-  }
-  const videos = sumField(d.rows, 'videos')
-  const candidates = sumField(d.rows, 'candidates')
-  const comments = sumField(d.rows, 'comments')
-  const roots = sumField(d.rows, 'roots')
-  const replies = sumField(d.rows, 'replies')
-  const dbLabel = d.dataset === 'lez' ? 'lez.sqlite' : 'smoke.sqlite'
-
-  el.innerHTML = `
-    <div class="card-top">
-      <div class="card-title"><h2>YouTube</h2><span class="tag">${esc(dbLabel)}</span></div>
-      <span class="badge ok">Dữ liệu cục bộ</span>
-    </div>
-    <p class="subtitle">Bản mẫu thu thập trực tiếp trong <code>data/youtube/pilot_*/</code></p>
-    <div class="metrics">
-      <div class="metric"><b>${num(videos)}</b><small>Video</small></div>
-      <div class="metric"><b>${num(candidates)}</b><small>Qua lọc</small><em>${pct(candidates, videos)} đạt</em></div>
-      <div class="metric"><b>${num(comments)}</b><small>Bình luận</small><em>${num(roots)} gốc · ${num(replies)} phản hồi</em></div>
-    </div>
-    <div class="card-foot">
-      <span>Chỉ đọc (read-only), không gọi API</span>
-      <span>Cập nhật: ${fmtTime(d.updated_at)}</span>
-    </div>`
-}
-
 function renderTable(data) {
-  const { youtube_cloud: yc, youtube_local: yl, facebook_local: fl, pilots } = data
+  const { youtube_cloud: yc, facebook_local: fl, pilots } = data
   const thead = document.querySelector('#pilotTable thead')
   const tbody = document.querySelector('#pilotTable tbody')
   const tfoot = document.querySelector('#pilotTable tfoot')
@@ -426,13 +395,9 @@ function renderTable(data) {
   } else {
     note.textContent = 'Chỉ dữ liệu SQLite cục bộ trên máy'
     groups = [
-      { label: 'YouTube Local', span: 3, sep: true },
       { label: 'Facebook Local (expanded.sqlite)', span: 5, sep: true },
     ]
     cols = [
-      { label: 'Video', sep: true, get: p => yl?.rows?.[p]?.videos },
-      { label: 'Qua lọc', cls: 'accent', get: p => yl?.rows?.[p]?.candidates },
-      { label: 'Bình luận', get: p => yl?.rows?.[p]?.comments },
       { label: 'URL tìm', sep: true, get: p => fl?.rows?.[p]?.found },
       { label: 'Bài lưu', get: p => fl?.rows?.[p]?.posts },
       { label: 'Bình luận', cls: 'accent', get: p => fl?.rows?.[p]?.checked },
@@ -471,13 +436,11 @@ function render(data) {
   latestData = data
   renderYouTubeCloud(data.youtube_cloud)
   renderFacebookLocal(data.facebook_local)
-  renderYouTubeLocal(data.youtube_local)
   renderTable(data)
 
   const sync = document.getElementById('sync')
   const names = [
     ['youtube_cloud', 'YouTube Cloud'],
-    ['youtube_local', 'YouTube Local'],
     ['facebook_local', 'Facebook Local'],
   ]
   const errs = names.filter(([k]) => data[k]?.error).map(([k, label]) => `${label} (${data[k].error})`)
