@@ -7,30 +7,15 @@ import time
 import urllib.parse
 import urllib.request
 from contextlib import closing
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from itertools import islice
 from pathlib import Path
 from urllib.error import HTTPError
 
 from crawlers.lez_hanoi.filter import matches
+from crawlers.lez_hanoi.pilots import PILOTS, QUERIES, window
 
 DATA = Path(__file__).resolve().parents[2] / "data/youtube"
-QUERIES = (
-    "vùng phát thải thấp Hà Nội",
-    "cấm xe máy xăng Vành đai 1",
-    "LEZ Hà Nội",
-    "hạn chế xe xăng Hoàn Kiếm",
-    "Vành đai 1 hỗ trợ đổi xe",
-    "Chỉ thị 20 Hà Nội xe máy",
-    "#lezhanoi",
-    "#camxexanghanoi",
-)
-PILOTS = {
-    1: ("2024-12-12", (QUERIES[0], QUERIES[2])),
-    2: ("2025-07-12", ("cấm xe xăng Hà Nội", QUERIES[1])),
-    3: ("2026-07-01", ("thí điểm vùng phát thải thấp Hà Nội", QUERIES[3])),
-    4: ("2026-12-21", ("mở rộng vùng phát thải thấp Hà Nội", "xe ôm công nghệ xăng Hoàn Kiếm")),
-}
 BASE_URL = "https://www.googleapis.com/youtube/v3"
 _last_call_at = 0.0
 
@@ -68,11 +53,6 @@ def pages(path, **params):
         if token == params.get("pageToken"):
             raise YouTubeAPIError("repeatedPageToken")
         params["pageToken"] = token
-
-
-def window(pilot):
-    start = datetime.fromisoformat(PILOTS[pilot][0] + "T00:00:00+07:00")
-    return start, start + timedelta(days=7)
 
 
 def discover(db, smoke, pilot):
