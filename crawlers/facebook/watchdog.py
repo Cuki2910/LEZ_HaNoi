@@ -61,13 +61,9 @@ def visit(page, url):
     FRAME.unlink(missing_ok=True)
     response = page.goto(url, wait_until="domcontentloaded", timeout=30000)
     page.wait_for_timeout(2300)
-    while (re.search(r"/(login|checkpoint|two_step_verification|captcha)", urlsplit(page.url).path)
-           or page.locator('input[type=password]:visible, iframe[src*="captcha"]').count()):
-        update(status="Cần đăng nhập trong Chromium")
-        if command() == "stop":
-            raise SystemExit(2)
-        page.wait_for_timeout(2000)
-        response = None
+    if (re.search(r"/(login|checkpoint|two_step_verification|captcha)", urlsplit(page.url).path)
+            or page.locator('input[type=password]:visible, iframe[src*="captcha"]').count()):
+        raise SystemExit(3)
     if response and response.status >= 400:
         raise ValueError(f"HTTP {response.status}")
 
@@ -179,7 +175,7 @@ def collect(page, pilot, db, url, expanded=False):
 
 def run(expanded):
     with fb.sync_playwright() as pw:
-        browser = fb.open_browser(pw, False)
+        browser = fb.open_browser(pw, False, headless=True)
         page = browser.pages[0] if browser.pages else browser.new_page()
         page.set_default_timeout(4500)
         filename = "expanded.sqlite" if expanded else "watch.sqlite"
@@ -261,6 +257,9 @@ def supervise(expanded=False, hours=2):
                 break
         if command() == "stop" or worker.exitcode == 2:
             update(status="Đã dừng")
+            break
+        if worker.exitcode == 3:
+            update(status="Cần đăng nhập bằng crawler thủ công")
             break
         if worker.exitcode == 0:
             update(status="Đã chạy xong", step="Kiểm tra báo cáo")

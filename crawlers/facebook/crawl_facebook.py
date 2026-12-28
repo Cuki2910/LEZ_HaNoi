@@ -361,16 +361,16 @@ def capture(db, page, pilot, url, body, published, checkpoint=None, seen=None):
     return len(items)
 
 
-def open_browser(pw, env_cookies):
+def open_browser(pw, env_cookies, *, headless=False):
     settings = dict(timezone_id="Asia/Ho_Chi_Minh", locale="vi-VN")
     if not env_cookies:
         return pw.chromium.launch_persistent_context(
-            PROJECT / ".secrets/facebook_profile", headless=False, **settings)
+            PROJECT / ".secrets/facebook_profile", headless=headless, **settings)
     user = os.getenv("FB_COOKIE_C_USER", "").strip()
     xs = os.getenv("FB_COOKIE_XS", "").strip()
     if not user.isdecimal() or not xs:
         raise SystemExit("Kiểm tra FB_COOKIE_C_USER và FB_COOKIE_XS trong .env")
-    context = pw.chromium.launch(headless=False).new_context(**settings)
+    context = pw.chromium.launch(headless=headless).new_context(**settings)
     context.add_cookies([
         dict(name=name, value=value, domain=".facebook.com", path="/", secure=True, httpOnly=True)
         for name, value in (("c_user", user), ("xs", xs))

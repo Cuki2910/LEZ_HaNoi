@@ -57,7 +57,7 @@ Mỗi tuần có hai truy vấn. Mỗi truy vấn thử tối đa ba lượt qu�
 
 Từng tuần lưu trong `data/facebook/pilot_<số>/watch.sqlite`. Xem bảng `queue` để phân biệt bài đã đọc, ngoài phạm vi, chưa xác minh được và lỗi. Sau khi dừng, chạy lại lệnh watchdog để tiếp tục các mục đang chờ. Không mở đồng thời hai crawler dùng cùng hồ sơ Chromium.
 
-Watchdog thử mỗi bài tối đa hai lần, khởi động lại tối đa hai lần khi tiến trình lỗi hoặc không cập nhật trong 80 giây. Khi cần xác thực, đăng nhập trực tiếp trong Chromium. Nhật ký `data/facebook/incidents.jsonl` giữ cả lỗi đã khắc phục. Chạy `.venv/bin/python -m crawlers.facebook.check_pilots` để kiểm tra ngày, ID và liên kết dữ liệu sau khi chạy.
+Watchdog chạy ngầm, thử mỗi bài tối đa hai lần và khởi động lại tối đa hai lần khi tiến trình lỗi hoặc không cập nhật trong 80 giây. Khi cần xác thực, watchdog dừng. Dùng crawler thủ công để đăng nhập, đóng cửa sổ rồi chạy lại watchdog. Nhật ký `data/facebook/incidents.jsonl` giữ cả lỗi đã khắc phục. Chạy `.venv/bin/python -m crawlers.facebook.check_pilots` để kiểm tra ngày, ID và liên kết dữ liệu sau khi chạy.
 
 ### Thử mở rộng
 

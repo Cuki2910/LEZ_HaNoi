@@ -1,0 +1,525 @@
+<!doctype html>
+<html lang="vi">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LEZ Hà Nội · Giám sát crawler</title>
+<style>
+*{box-sizing:border-box}
+:root{
+  --bg:#f5f6f1;
+  --surface:#ffffff;
+  --ink:#142f33;
+  --muted:#506767;
+  --line:#d6e0d9;
+  --line-soft:#e8ede8;
+  --emerald:#12634e;
+  --emerald-bg:#e0f4eb;
+  --live:#0d7a46;
+  --live-bg:#d4f7e4;
+  --warn:#91400d;
+  --warn-bg:#ffedd8;
+  --err:#b42318;
+  --err-bg:#fee4e2;
+  --neutral-bg:#eef2f0;
+  --amber-bar:#d97706;
+  --teal-bar:#177c64;
+  --slate-bar:#9aa8a4;
+}
+body{
+  margin:0;
+  color:var(--ink);
+  background:radial-gradient(circle at 0% 0%,#e2f0e8 0%,transparent 48%),var(--bg);
+  font:14px/1.45 "Avenir Next","Helvetica Neue",system-ui,sans-serif;
+  min-height:100vh;
+  font-variant-numeric:tabular-nums;
+}
+main{max-width:1120px;margin:0 auto;padding:clamp(16px,3.2vw,36px)}
+header{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
+  border-bottom:1px solid #b9ccc3;padding-bottom:12px;
+}
+.brand{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.brand strong{letter-spacing:2px;font-size:12px;color:var(--emerald)}
+.controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.seg{display:inline-flex;background:#e6ede8;border-radius:10px;padding:3px;gap:2px}
+.seg button{
+  border:0;background:transparent;color:var(--muted);padding:5px 11px;border-radius:7px;
+  font:600 12px inherit;cursor:pointer;transition:background .15s,color .15s;
+}
+.seg button.active{background:var(--surface);color:var(--ink);box-shadow:0 1px 2px rgba(20,47,51,.08)}
+.refresh-btn{
+  border:1px solid #b9ccc3;background:var(--surface);color:var(--ink);
+  padding:6px 11px;border-radius:9px;font:600 12px inherit;cursor:pointer;
+  transition:border-color .15s,background .15s;
+}
+.refresh-btn:hover{border-color:var(--emerald);background:#f3faf6}
+.refresh-btn:disabled{opacity:.6;cursor:wait}
+.hero{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:18px 0 14px}
+h1{font:normal clamp(26px,4vw,38px)/1.1 Georgia,serif;letter-spacing:-.8px;margin:0}
+.sync-note{font-size:12px;color:var(--muted)}
+.sync-note.err{color:var(--err);font-weight:600}
+.group-head{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  margin:18px 0 9px;font-size:12px;letter-spacing:1.1px;text-transform:uppercase;
+  color:var(--muted);font-weight:700;
+}
+.group-head span.line{flex:1;height:1px;background:var(--line)}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+article,figure{
+  background:var(--surface);border-radius:16px;border:1px solid var(--line);
+  padding:16px 18px;margin:0;
+}
+article{display:flex;flex-direction:column}
+.card-top{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.card-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+h2,figcaption{font-size:16px;font-weight:700;margin:0}
+.tag{font-size:11px;font-weight:600;color:var(--muted);background:var(--neutral-bg);padding:2px 7px;border-radius:6px}
+.badge{
+  display:inline-flex;align-items:center;gap:6px;padding:4px 9px;font-size:11.5px;
+  border-radius:999px;font-weight:600;background:var(--neutral-bg);color:#435759;white-space:nowrap;
+}
+.badge.ok{background:var(--emerald-bg);color:var(--emerald)}
+.badge.live{background:var(--live-bg);color:var(--live)}
+.badge.live::before{
+  content:"";width:7px;height:7px;border-radius:50%;background:var(--live);
+  box-shadow:0 0 0 3px rgba(13,122,70,.18);
+}
+.badge.warn{background:var(--warn-bg);color:var(--warn)}
+.badge.err{background:var(--err-bg);color:var(--err)}
+.subtitle{font-size:13px;color:#314b4c;margin:7px 0 0;min-height:19px}
+.subtitle .chip{
+  display:inline-block;margin-left:6px;padding:1px 7px;border-radius:6px;
+  font-size:11px;font-weight:600;background:#edf3f0;color:var(--ink);
+}
+.subtitle .chip.bad{background:var(--err-bg);color:var(--err)}
+.metrics{
+  margin:14px 0 12px;display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(88px,1fr));gap:10px 12px;
+}
+.metrics.four{grid-template-columns:.85fr .75fr 1.4fr .9fr}
+.metric em{display:block;font-style:normal;color:#627878;font-size:11px;margin-top:1px;white-space:nowrap}
+.metric small{display:block;color:var(--muted);font-size:11.5px;margin-top:2px}
+.metric b{display:block;font-size:25px;line-height:1.15;letter-spacing:-.4px}
+.history{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin:10px 0 10px}
+.history-label{font-size:11px;color:var(--muted);margin-right:3px}
+.dot{
+  display:inline-flex;align-items:center;justify-content:center;
+  min-width:22px;height:20px;padding:0 5px;border-radius:6px;
+  font-size:10.5px;font-weight:700;text-decoration:none;border:1px solid transparent;
+}
+.dot.ok{background:var(--emerald-bg);color:var(--emerald);border-color:#b8e3cf}
+.dot.run{background:var(--live-bg);color:var(--live);border-color:#98dfbd}
+.dot.fail{background:var(--err-bg);color:var(--err);border-color:#f6b8b3}
+.dot.idle{background:var(--neutral-bg);color:var(--muted);border-color:#d8e0dc}
+.progress-wrap{margin:10px 0}
+.progress-bar{display:flex;height:8px;border-radius:999px;overflow:hidden;background:#ebf0ec}
+.progress-bar i{display:block;height:100%}
+.seg-sampled{background:var(--teal-bar)}
+.seg-other{background:#8ab2a6}
+.seg-err{background:var(--err)}
+.seg-pending{background:#d7dfdb}
+.progress-legend{display:flex;gap:10px;flex-wrap:wrap;font-size:11px;color:var(--muted);margin-top:5px}
+.card-foot{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+  border-top:1px solid var(--line-soft);padding-top:9px;margin-top:auto;font-size:11.5px;color:var(--muted);
+}
+a{color:var(--emerald);font-weight:600;text-decoration:none}
+a:hover{text-decoration:underline}
+figure{margin-top:18px;overflow-x:auto}
+.table-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+table{border-collapse:collapse;width:100%;min-width:620px;font-size:13px}
+th,td{padding:10px 8px;border-top:1px solid var(--line-soft)}
+thead tr:first-child th{border-top:0;padding-bottom:6px;font-size:11.5px;font-weight:700;color:var(--ink)}
+thead tr:nth-child(2) th{padding-top:6px;font-size:11.5px;font-weight:500;color:var(--muted)}
+.col-label{text-align:left;white-space:nowrap}
+.col-num{text-align:right;white-space:nowrap}
+.col-group{text-align:center}
+.sep{border-left:1px solid var(--line)}
+td.col-label span{display:block;font-size:11px;color:var(--muted);font-weight:400}
+td.accent{color:var(--emerald);font-weight:700}
+td.bad{color:var(--err);font-weight:600}
+td.muted{color:#819494}
+tfoot td{border-top:2px solid var(--line);font-weight:700;background:#f8faf8}
+.hidden{display:none!important}
+footer{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+  margin-top:16px;font-size:11.5px;color:var(--muted);
+}
+@media(max-width:760px){
+  .grid{grid-template-columns:1fr}
+  .metrics.four{grid-template-columns:repeat(2,1fr)}
+  .metric b{font-size:22px}
+}
+</style>
+<main>
+  <header>
+    <div class="brand"><strong>LEZ / HÀ NỘI</strong></div>
+    <div class="controls">
+      <div class="seg" role="tablist" aria-label="Phạm vi hiển thị">
+        <button type="button" data-scope="all" class="active">Tất cả</button>
+        <button type="button" data-scope="cloud">Cloud</button>
+        <button type="button" data-scope="local">Local</button>
+      </div>
+      <button type="button" class="refresh-btn" id="refreshBtn">Làm mới</button>
+    </div>
+  </header>
+
+  <div class="hero">
+    <h1>Giám sát crawler</h1>
+    <div class="sync-note" id="sync" role="status">Đang kết nối…</div>
+  </div>
+
+  <div id="cloudGroup">
+    <div class="group-head"><span>Cloud · GitHub Actions</span><span class="line"></span></div>
+    <section class="grid">
+      <article id="youtube_cloud"></article>
+    </section>
+  </div>
+
+  <div id="localGroup">
+    <div class="group-head"><span>Local · Dữ liệu máy hiện tại</span><span class="line"></span></div>
+    <section class="grid">
+      <article id="facebook_local"></article>
+      <article id="youtube_local"></article>
+    </section>
+  </div>
+
+  <figure>
+    <div class="table-head">
+      <figcaption>Kết quả theo pilot</figcaption>
+      <small id="tableNote" style="color:var(--muted);font-size:12px"></small>
+    </div>
+    <table id="pilotTable"><thead></thead><tbody></tbody><tfoot></tfoot></table>
+  </figure>
+
+  <footer>
+    <span>Giờ Hà Nội (UTC+7) · Tự làm mới: YouTube Cloud ~12s · Local ~5–10s</span>
+    <span>Chỉ đọc dữ liệu SQLite (read-only) &amp; API cloud</span>
+  </footer>
+</main>
+<script>
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+const num = v => (v === null || v === undefined || Number.isNaN(v)) ? '—' : Number(v).toLocaleString('vi-VN')
+const pct = (part, total) => total > 0 ? Math.round(part * 100 / total) + '%' : '—'
+const fmtTime = t => {
+  if (!t) return '—'
+  const d = new Date(t)
+  if (Number.isNaN(d.getTime())) return '—'
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit',
+    day: '2-digit', month: '2-digit', year: 'numeric', hour12: false
+  }).formatToParts(d)
+  const g = k => parts.find(p => p.type === k)?.value || ''
+  return `${g('hour')}:${g('minute')} ${g('day')}/${g('month')}/${g('year')}`
+}
+const fmtWin = p => {
+  if (!p) return ''
+  const [y1, m1, d1] = p.start.split('-')
+  const [y2, m2, d2] = p.end.split('-')
+  return y1 === y2 && m1 === m2 ? `${d1}–${d2}/${m1}/${y1}` : `${d1}/${m1}–${d2}/${m2}/${y2}`
+}
+const fmtDur = s => {
+  if (s === null || s === undefined) return '—'
+  if (s < 60) return s + 's'
+  const m = Math.floor(s / 60), r = s % 60
+  return r ? `${m}p${r}s` : `${m}p`
+}
+const countdown = ms => {
+  if (!ms) return ''
+  const diff = Math.max(0, Math.round((ms - Date.now()) / 1000))
+  if (diff < 60) return `${diff}s nữa`
+  return `~${Math.ceil(diff / 60)} phút nữa`
+}
+const sumField = (rows, k) => Object.values(rows || {}).reduce((acc, r) => acc + (Number(r?.[k]) || 0), 0)
+
+let scope = 'all'
+let latestData = null
+
+function setScope(next) {
+  scope = next
+  document.querySelectorAll('.seg button').forEach(btn => btn.classList.toggle('active', btn.dataset.scope === next))
+  document.getElementById('cloudGroup').classList.toggle('hidden', next === 'local')
+  document.getElementById('localGroup').classList.toggle('hidden', next === 'cloud')
+  if (latestData) render(latestData)
+}
+
+function renderYouTubeCloud(d) {
+  const el = document.getElementById('youtube_cloud')
+  if (!d?.checked) {
+    el.innerHTML = `<div class="card-top"><h2>YouTube</h2><span class="badge warn">${esc(d?.error ? 'Lỗi: ' + d.error : 'Đang tải…')}</span></div>`
+    return
+  }
+  const stale = !!d.error || (Date.now() - d.checked > 45000)
+  let badgeCls = 'ok', badgeTxt = 'Lượt cuối thành công'
+  if (stale) { badgeCls = 'warn'; badgeTxt = 'Dữ liệu cũ' + (d.error ? ' · ' + d.error : '') }
+  else if (d.status === 'crawling') { badgeCls = 'live'; badgeTxt = 'Đang crawl' }
+  else if (d.status === 'in_progress' || d.status === 'queued') { badgeCls = 'live'; badgeTxt = 'Đang xử lý job' }
+  else if (d.status === 'failure' || d.status === 'timed_out') { badgeCls = 'err'; badgeTxt = 'Lượt cuối thất bại' }
+  else if (d.status === 'cancelled') { badgeCls = 'warn'; badgeTxt = 'Đã hủy' }
+  else if (d.status === 'success' && d.active) { badgeCls = 'ok'; badgeTxt = 'Thành công · Chờ lịch' }
+
+  const videos = sumField(d.rows, 'videos')
+  const candidates = sumField(d.rows, 'candidates')
+  const comments = sumField(d.rows, 'comments')
+  const roots = sumField(d.rows, 'roots')
+  const replies = sumField(d.rows, 'replies')
+  const scanned = sumField(d.rows, 'scanned')
+
+  const sub = d.status === 'crawling' || d.status === 'in_progress'
+    ? `Đang chạy bước: <strong>${esc(d.active_step || 'khởi tạo')}</strong>`
+    : d.active
+      ? `Lịch cron :13, :33, :53 · Kế tiếp ${esc(countdown(d.next_tick))}`
+      : 'Lịch chạy tự động đang tắt'
+
+  const dots = (d.runs || []).map(r => {
+    const cls = r.conclusion === 'success' ? 'ok' : (r.status === 'in_progress' || r.status === 'queued') ? 'run' : r.conclusion ? 'fail' : 'idle'
+    const label = r.conclusion === 'success' ? '✓' : r.status === 'in_progress' ? '●' : r.conclusion ? '!' : '·'
+    const kind = r.event === 'schedule' ? 'Theo lịch' : 'Thủ công'
+    const tip = `${fmtTime(r.createdAt)} · ${kind} · ${r.conclusion || r.status} · ${fmtDur(r.duration_s)}`
+    return `<a class="dot ${cls}" href="https://github.com/Cuki2910/LEZ_HaNoi/actions/runs/${encodeURIComponent(r.id)}" target="_blank" rel="noreferrer" title="${esc(tip)}">${label}</a>`
+  }).join('')
+
+  el.innerHTML = `
+    <div class="card-top">
+      <div class="card-title"><h2>YouTube</h2><span class="tag">GitHub Actions</span></div>
+      <span class="badge ${badgeCls}">${esc(badgeTxt)}</span>
+    </div>
+    <p class="subtitle">${sub}</p>
+    <div class="metrics">
+      <div class="metric"><b>${num(videos)}</b><small>Video</small></div>
+      <div class="metric"><b>${num(candidates)}</b><small>Qua lọc</small><em>${pct(candidates, videos)} đạt</em></div>
+      <div class="metric"><b>${num(comments)}</b><small>Bình luận</small><em>${num(roots)} gốc · ${num(replies)} phản hồi</em></div>
+      <div class="metric"><b>${num(scanned)}</b><small>Đã quét bình luận</small></div>
+    </div>
+    <div class="history"><span class="history-label">${(d.runs || []).length} lượt gần nhất:</span>${dots || '<small>Chưa có dữ liệu</small>'}</div>
+    <div class="card-foot">
+      <span>Lượt cuối: ${fmtTime(d.time)} (${d.event === 'schedule' ? 'lịch' : 'thủ công'}) · Dữ liệu: ${fmtTime(d.sample)}</span>
+      ${d.id ? `<a href="https://github.com/Cuki2910/LEZ_HaNoi/actions/runs/${encodeURIComponent(d.id)}" target="_blank" rel="noreferrer">GitHub Actions ↗</a>` : ''}
+    </div>`
+}
+
+function renderFacebookLocal(d) {
+  const el = document.getElementById('facebook_local')
+  if (!d?.checked) {
+    el.innerHTML = `<div class="card-top"><h2>Facebook</h2><span class="badge warn">${esc(d?.error ? 'Lỗi: ' + d.error : 'Đang tải…')}</span></div>`
+    return
+  }
+  const badgeCls = d.live ? 'live' : d.status === 'Tạm dừng' ? 'warn' : 'idle'
+  const badgeTxt = d.live ? 'Đang chạy' : (d.status || 'Đã dừng')
+  const found = sumField(d.rows, 'found')
+  const sampled = sumField(d.rows, 'sampled')
+  const pending = sumField(d.rows, 'pending')
+  const errCnt = sumField(d.rows, 'error')
+  const posts = sumField(d.rows, 'posts')
+  const checked = sumField(d.rows, 'checked')
+  const roots = sumField(d.rows, 'roots')
+  const replies = sumField(d.rows, 'replies')
+  const other = Math.max(0, found - sampled - pending - errCnt)
+  const done = found - pending
+
+  const wSampled = found ? (sampled * 100 / found).toFixed(2) : 0
+  const wOther = found ? (other * 100 / found).toFixed(2) : 0
+  const wErr = found ? (errCnt * 100 / found).toFixed(2) : 0
+  const wPend = found ? (pending * 100 / found).toFixed(2) : 0
+
+  const stepLine = d.step
+    ? `${esc(d.step)}${d.pilot ? ` · Pilot ${esc(d.pilot)}` : ''}${d.query ? ` · “${esc(d.query)}”` : ''}`
+    : 'Chưa có tiến trình gần đây'
+  const incSummary = (d.incidents || []).slice(0, 3).map(([r, c]) => `${r} (${c})`).join(', ')
+
+  el.innerHTML = `
+    <div class="card-top">
+      <div class="card-title"><h2>Facebook</h2><span class="tag">${d.expanded ? 'expanded.sqlite' : 'watch.sqlite'}</span></div>
+      <span class="badge ${badgeCls}">${esc(badgeTxt)}</span>
+    </div>
+    <p class="subtitle">${stepLine}</p>
+    <div class="metrics four">
+      <div class="metric"><b>${num(found)}</b><small>URL tìm thấy</small></div>
+      <div class="metric"><b>${num(posts)}</b><small>Bài đã lưu</small></div>
+      <div class="metric"><b>${num(checked)}</b><small>Bình luận hợp lệ</small><em>${num(roots)} gốc · ${num(replies)} phản hồi</em></div>
+      <div class="metric"><b>${num(pending)}</b><small>Đang chờ</small><em>${pct(done, found)} đã xử lý</em></div>
+    </div>
+    <div class="progress-wrap">
+      <div class="progress-bar" title="Đã lấy mẫu: ${sampled}, Khác/loại: ${other}, Lỗi: ${errCnt}, Chờ: ${pending}">
+        <i class="seg-sampled" style="width:${wSampled}%"></i>
+        <i class="seg-other" style="width:${wOther}%"></i>
+        <i class="seg-err" style="width:${wErr}%"></i>
+        <i class="seg-pending" style="width:${wPend}%"></i>
+      </div>
+      <div class="progress-legend">
+        <span>Đã lấy mẫu: <b>${num(sampled)}</b></span>
+        <span>Ngoài phạm vi/khác: <b>${num(other)}</b></span>
+        <span>Lỗi: <b>${num(errCnt)}</b></span>
+        <span>Chờ: <b>${num(pending)}</b></span>
+      </div>
+    </div>
+    <div class="card-foot">
+      <span>watch.sqlite: ${num(d.watch_posts)} bài · ${num(d.watch_comments)} bình luận${d.incidents_total ? ` · Sự cố: ${num(d.incidents_total)}${incSummary ? ' (' + esc(incSummary) + ')' : ''}` : ''}</span>
+      <span>Cập nhật: ${fmtTime(d.updated_at)}</span>
+    </div>`
+}
+
+function renderYouTubeLocal(d) {
+  const el = document.getElementById('youtube_local')
+  if (!d?.checked) {
+    el.innerHTML = `<div class="card-top"><h2>YouTube</h2><span class="badge warn">${esc(d?.error ? 'Lỗi: ' + d.error : 'Đang tải…')}</span></div>`
+    return
+  }
+  const videos = sumField(d.rows, 'videos')
+  const candidates = sumField(d.rows, 'candidates')
+  const comments = sumField(d.rows, 'comments')
+  const roots = sumField(d.rows, 'roots')
+  const replies = sumField(d.rows, 'replies')
+  const dbLabel = d.dataset === 'lez' ? 'lez.sqlite' : 'smoke.sqlite'
+
+  el.innerHTML = `
+    <div class="card-top">
+      <div class="card-title"><h2>YouTube</h2><span class="tag">${esc(dbLabel)}</span></div>
+      <span class="badge ok">Dữ liệu cục bộ</span>
+    </div>
+    <p class="subtitle">Bản mẫu thu thập trực tiếp trong <code>data/youtube/pilot_*/</code></p>
+    <div class="metrics">
+      <div class="metric"><b>${num(videos)}</b><small>Video</small></div>
+      <div class="metric"><b>${num(candidates)}</b><small>Qua lọc</small><em>${pct(candidates, videos)} đạt</em></div>
+      <div class="metric"><b>${num(comments)}</b><small>Bình luận</small><em>${num(roots)} gốc · ${num(replies)} phản hồi</em></div>
+    </div>
+    <div class="card-foot">
+      <span>Chỉ đọc (read-only), không gọi API</span>
+      <span>Cập nhật: ${fmtTime(d.updated_at)}</span>
+    </div>`
+}
+
+function renderTable(data) {
+  const { youtube_cloud: yc, youtube_local: yl, facebook_local: fl, pilots } = data
+  const thead = document.querySelector('#pilotTable thead')
+  const tbody = document.querySelector('#pilotTable tbody')
+  const tfoot = document.querySelector('#pilotTable tfoot')
+  const note = document.getElementById('tableNote')
+
+  let groups = [], cols = []
+  if (scope === 'all') {
+    note.textContent = 'So sánh YouTube Cloud và Facebook Local'
+    groups = [
+      { label: 'YouTube Cloud', span: 3, sep: true },
+      { label: 'Facebook Local', span: 3, sep: true },
+    ]
+    cols = [
+      { label: 'Video', sep: true, get: p => yc?.rows?.[p]?.videos },
+      { label: 'Qua lọc', cls: 'accent', get: p => yc?.rows?.[p]?.candidates },
+      { label: 'Bình luận', get: p => yc?.rows?.[p]?.comments },
+      { label: 'Bài lưu', sep: true, get: p => fl?.rows?.[p]?.posts },
+      { label: 'Bình luận', cls: 'accent', get: p => fl?.rows?.[p]?.checked },
+      { label: 'Chờ', get: p => fl?.rows?.[p]?.pending },
+    ]
+  } else if (scope === 'cloud') {
+    note.textContent = 'Chỉ số liệu cloud (GitHub Actions)'
+    groups = [
+      { label: 'YouTube Cloud', span: 5, sep: true },
+    ]
+    cols = [
+      { label: 'Video', sep: true, get: p => yc?.rows?.[p]?.videos },
+      { label: 'Qua lọc', cls: 'accent', get: p => yc?.rows?.[p]?.candidates },
+      { label: 'Gốc', get: p => yc?.rows?.[p]?.roots },
+      { label: 'Phản hồi', get: p => yc?.rows?.[p]?.replies },
+      { label: 'Đã quét', get: p => yc?.rows?.[p]?.scanned },
+    ]
+  } else {
+    note.textContent = 'Chỉ dữ liệu SQLite cục bộ trên máy'
+    groups = [
+      { label: 'YouTube Local', span: 3, sep: true },
+      { label: 'Facebook Local (expanded.sqlite)', span: 5, sep: true },
+    ]
+    cols = [
+      { label: 'Video', sep: true, get: p => yl?.rows?.[p]?.videos },
+      { label: 'Qua lọc', cls: 'accent', get: p => yl?.rows?.[p]?.candidates },
+      { label: 'Bình luận', get: p => yl?.rows?.[p]?.comments },
+      { label: 'URL tìm', sep: true, get: p => fl?.rows?.[p]?.found },
+      { label: 'Bài lưu', get: p => fl?.rows?.[p]?.posts },
+      { label: 'Bình luận', cls: 'accent', get: p => fl?.rows?.[p]?.checked },
+      { label: 'Chờ', get: p => fl?.rows?.[p]?.pending },
+      { label: 'Lỗi', clsFn: v => v > 0 ? 'bad' : '', get: p => fl?.rows?.[p]?.error },
+    ]
+  }
+
+  thead.innerHTML =
+    `<tr><th rowspan="2" class="col-label">Tuần pilot</th>${groups.map(g => `<th colspan="${g.span}" class="col-group${g.sep ? ' sep' : ''}">${esc(g.label)}</th>`).join('')}</tr>` +
+    `<tr>${cols.map(c => `<th class="col-num${c.sep ? ' sep' : ''}">${esc(c.label)}</th>`).join('')}</tr>`
+
+  const totals = cols.map(() => 0)
+  const hasVal = cols.map(() => false)
+  tbody.innerHTML = Object.entries(pilots || {}).map(([p, meta]) => {
+    const cells = cols.map((c, i) => {
+      const v = c.get(p)
+      if (v !== null && v !== undefined && !Number.isNaN(Number(v))) {
+        totals[i] += Number(v)
+        hasVal[i] = true
+      }
+      const cls = ['col-num', c.sep ? 'sep' : '', c.cls || '', c.clsFn ? c.clsFn(v) : '', (v === null || v === undefined) ? 'muted' : ''].filter(Boolean).join(' ')
+      return `<td class="${cls}">${num(v)}</td>`
+    }).join('')
+    return `<tr><td class="col-label">Pilot ${esc(p)}<span>${esc(fmtWin(meta))}</span></td>${cells}</tr>`
+  }).join('')
+
+  tfoot.innerHTML = `<tr><td class="col-label">Tổng cộng</td>${cols.map((c, i) => {
+    const v = hasVal[i] ? totals[i] : null
+    const cls = ['col-num', c.sep ? 'sep' : '', c.cls || '', c.clsFn ? c.clsFn(v) : ''].filter(Boolean).join(' ')
+    return `<td class="${cls}">${num(v)}</td>`
+  }).join('')}</tr>`
+}
+
+function render(data) {
+  latestData = data
+  renderYouTubeCloud(data.youtube_cloud)
+  renderFacebookLocal(data.facebook_local)
+  renderYouTubeLocal(data.youtube_local)
+  renderTable(data)
+
+  const sync = document.getElementById('sync')
+  const names = [
+    ['youtube_cloud', 'YouTube Cloud'],
+    ['youtube_local', 'YouTube Local'],
+    ['facebook_local', 'Facebook Local'],
+  ]
+  const errs = names.filter(([k]) => data[k]?.error).map(([k, label]) => `${label} (${data[k].error})`)
+  if (errs.length) {
+    sync.className = 'sync-note err'
+    sync.textContent = 'Lỗi đồng bộ: ' + errs.join(', ')
+  } else {
+    const stamps = names.map(([k]) => data[k]?.checked).filter(Boolean)
+    sync.className = 'sync-note'
+    sync.textContent = stamps.length ? 'Đã đồng bộ · ' + fmtTime(Math.max(...stamps)) : 'Đang đồng bộ…'
+  }
+}
+
+async function fetchStatus() {
+  const sync = document.getElementById('sync')
+  try {
+    const res = await fetch('/status')
+    if (!res.ok) throw new Error('HTTP ' + res.status)
+    render(await res.json())
+  } catch {
+    sync.className = 'sync-note err'
+    sync.textContent = 'Mất kết nối máy chủ dashboard'
+  }
+}
+
+document.querySelectorAll('.seg button').forEach(btn => {
+  btn.addEventListener('click', () => setScope(btn.dataset.scope))
+})
+document.getElementById('refreshBtn').addEventListener('click', async e => {
+  const btn = e.currentTarget
+  btn.disabled = true
+  btn.textContent = 'Đang làm mới…'
+  try {
+    await fetch('/refresh', { method: 'POST' })
+    setTimeout(fetchStatus, 1200)
+    setTimeout(fetchStatus, 3500)
+  } finally {
+    setTimeout(() => { btn.disabled = false; btn.textContent = 'Làm mới' }, 2000)
+  }
+})
+
+fetchStatus()
+setInterval(fetchStatus, 4000)
+</script>
+</html>
