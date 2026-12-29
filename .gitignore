@@ -21,7 +21,8 @@ __pycache__/
 !/data/facebook/pilot_3/
 !/data/facebook/pilot_4/
 /data/facebook/pilot_*/*
-!/data/facebook/pilot_*/expanded.sqlite
+!/data/facebook/pilot_*/posts.csv
+!/data/facebook/pilot_*/comments.csv
 !/data/youtube/
 /data/youtube/*
 !/data/youtube/pilot_1/
@@ -29,4 +30,5 @@ __pycache__/
 !/data/youtube/pilot_3/
 !/data/youtube/pilot_4/
 /data/youtube/pilot_*/*
-!/data/youtube/pilot_*/lez.sqlite
+!/data/youtube/pilot_*/videos.csv
+!/data/youtube/pilot_*/comments.csv
