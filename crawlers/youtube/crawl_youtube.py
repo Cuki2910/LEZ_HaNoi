@@ -8,7 +8,7 @@ import time
 import urllib.parse
 import urllib.request
 from contextlib import closing
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from itertools import islice
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -19,6 +19,64 @@ from crawlers.lez_hanoi.records import author_hash, ensure_columns
 
 DATA = Path(__file__).resolve().parents[2] / "data/youtube"
 BASE_URL = "https://www.googleapis.com/youtube/v3"
+YOUTUBE_EXTRA_QUERIES = (
+    "xe xăng Hà Nội",
+    "cấm xe máy Hà Nội",
+    "Hà Nội cấm xe máy xăng",
+    "Hà Nội hạn chế xe xăng",
+    "Vành đai 1 xe xăng",
+    "đổi xe xăng sang xe điện Hà Nội",
+    "hỗ trợ đổi xe điện Hà Nội",
+    "khu vực phát thải thấp Hà Nội",
+    "phố cổ Hà Nội xe xăng",
+    "Hồ Gươm cấm xe xăng",
+    "tài xế công nghệ xe xăng Hà Nội",
+    "shipper xe xăng Hà Nội",
+    "Nghị quyết 57 Hà Nội xe máy",
+    "Quyết định 3273 Hà Nội",
+    "Hanoi low emission zone",
+    "Hanoi ban petrol motorbike",
+    "#vungphatthaithap",
+    "#camxemayxang",
+    "#vanhdai1",
+)
+YOUTUBE_PILOT_QUERIES = {
+    1: (
+        "vùng phát thải thấp Hoàn Kiếm",
+        "vùng phát thải thấp Ba Đình",
+        "Hà Nội thí điểm vùng phát thải thấp",
+    ),
+    2: (
+        "Chỉ thị 20 cấm xe xăng",
+        "VĐ1 cấm xe xăng",
+        "cấm xe máy xăng từ 1/7/2026",
+        "bỏ xe xăng Hà Nội",
+    ),
+    3: (
+        "bắt đầu vùng phát thải thấp Hà Nội",
+        "thí điểm cấm xe xăng Vành đai 1",
+        "Cửa Nam vùng phát thải thấp",
+    ),
+    4: (
+        "mở rộng LEZ Hà Nội",
+        "xe máy công nghệ xăng Hà Nội",
+        "Nghị quyết 68 Hà Nội xe máy",
+    ),
+}
+ENGLISH_QUERIES = {"Hanoi low emission zone", "Hanoi ban petrol motorbike"}
+SEARCH_ORDERS = ("viewCount", "relevance", "date")
+_ORDER_MAX_PAGES = {"viewCount": 3, "relevance": 3, "date": 10}
+
+
+def youtube_queries(pilot):
+    return tuple(
+        dict.fromkeys(
+            PILOTS[pilot][1]
+            + QUERIES
+            + YOUTUBE_PILOT_QUERIES.get(pilot, ())
+            + YOUTUBE_EXTRA_QUERIES
+        )
+    )
 _last_call_at = 0.0
 _ROTATE_REASONS = {"quotaExceeded", "dailyLimitExceeded"}
 _KEY_SPLIT_RE = re.compile(r"[\s,;]+")
@@ -133,72 +191,152 @@ def pages(path, **params):
         params["pageToken"] = token
 
 
-def discover(db, smoke, pilot, *, resume=False):
+def _upsert_videos(db, items, start, end, source_query, *, print_candidates=False):
+    inserted = 0
+    now_iso = datetime.now(UTC).isoformat()
+    with db:
+        for item in items:
+            vid, s = item["id"], item["snippet"]
+            if not start <= datetime.fromisoformat(s["publishedAt"]) < end:
+                continue
+            title, desc = s["title"], s.get("description", "")
+            candidate = matches(title=title, description=desc)
+            count = item.get("statistics", {}).get("commentCount")
+            existed = db.execute("SELECT 1 FROM videos WHERE video_id=?", (vid,)).fetchone()
+            db.execute(
+                """INSERT INTO videos (
+                    video_id, title, description, published_at, query,
+                    candidate, comment_count, crawled_at, channel_id
+                ) VALUES (?,?,?,?,?,?,?,?,?)
+                ON CONFLICT(video_id) DO UPDATE SET
+                    title=excluded.title,
+                    description=excluded.description,
+                    candidate=excluded.candidate,
+                    comment_count=coalesce(excluded.comment_count, videos.comment_count),
+                    crawled_at=excluded.crawled_at,
+                    channel_id=coalesce(excluded.channel_id, videos.channel_id)""",
+                (vid, title, desc, s["publishedAt"], source_query, candidate,
+                 count, now_iso, s.get("channelId")),
+            )
+            if not existed:
+                inserted += 1
+            if print_candidates and candidate:
+                print(vid, count, title)
+    return inserted
+
+
+def _ensure_search_state(db):
+    db.execute("""CREATE TABLE IF NOT EXISTS search_state (
+        query TEXT,
+        sort_order TEXT,
+        next_token TEXT,
+        pages_fetched INTEGER DEFAULT 0,
+        done INTEGER DEFAULT 0,
+        updated_at TEXT,
+        PRIMARY KEY (query, sort_order)
+    )""")
+
+
+def _pick_search_pair(db, queries, refresh_days):
+    rows = {
+        (q, order): (token, pages_fetched or 0, done or 0, updated_at or "")
+        for q, order, token, pages_fetched, done, updated_at in db.execute(
+            "SELECT query, sort_order, next_token, pages_fetched, done, updated_at FROM search_state"
+        )
+    }
+    pairs = [(query, order) for order in SEARCH_ORDERS for query in queries]
+    for query, order in pairs:
+        state = rows.get((query, order))
+        if state is None:
+            return query, order, None, 0
+        token, pages_fetched, done, _ = state
+        if not done:
+            return query, order, token, pages_fetched
+    cutoff = (datetime.now(UTC) - timedelta(days=refresh_days)).isoformat()
+    oldest = None
+    for query, order in pairs:
+        _, _, _, updated_at = rows[(query, order)]
+        if updated_at < cutoff and (oldest is None or updated_at < oldest[0]):
+            oldest = (updated_at, query, order)
+    if oldest is None:
+        return None
+    return oldest[1], oldest[2], None, 0
+
+
+def discover(db, smoke, pilot, *, resume=False, refresh_days=7):
     start, end = window(pilot)
     focus = PILOTS[pilot][1]
     seen = set()
-    queries = focus if smoke else tuple(dict.fromkeys(focus + QUERIES))
-    token = None
-    selected = queries
+    queries = focus if smoke else youtube_queries(pilot)
     if resume:
-        db.execute("CREATE TABLE IF NOT EXISTS cursor (query TEXT, token TEXT)")
-        row = db.execute("SELECT query, token FROM cursor").fetchone()
-        query, token = row if row and row[0] in queries else (queries[0], None)
-        selected = (query,)
-    for query in selected:
-        params = dict(part="id", type="video", q=query, relevanceLanguage="vi",
+        _ensure_search_state(db)
+        picked = _pick_search_pair(db, queries, refresh_days)
+        if picked is None:
+            return 0
+        query, sort_order, token, pages_fetched = picked
+        params = dict(part="id", type="video", q=query, order=sort_order, maxResults=50,
+                      publishedAfter=start.isoformat(), publishedBefore=end.isoformat())
+        if query not in ENGLISH_QUERIES:
+            params["relevanceLanguage"] = "vi"
+        if token:
+            params["pageToken"] = token
+        try:
+            batch, next_token = fetch_page("search", **params)
+        except YouTubeAPIError as exc:
+            if not (token and str(exc) == "invalidPageToken"):
+                raise
+            batch, next_token = [], None
+        ids = [item["id"]["videoId"] for item in batch if item.get("id", {}).get("videoId")]
+        print(query, sort_order, len(batch), "kết quả,", len(ids), "ID")
+        if ids:
+            data = _api_get("videos", part="snippet,statistics", id=",".join(dict.fromkeys(ids)))
+            _upsert_videos(db, data.get("items", []), start, end, query, print_candidates=True)
+        pages_fetched += 1
+        done = (not next_token) or (pages_fetched >= _ORDER_MAX_PAGES[sort_order])
+        with db:
+            db.execute(
+                """INSERT OR REPLACE INTO search_state
+                   (query, sort_order, next_token, pages_fetched, done, updated_at)
+                   VALUES (?,?,?,?,?,?)""",
+                (query, sort_order, None if done else next_token, pages_fetched,
+                 int(done), datetime.now(UTC).isoformat()),
+            )
+        return 1
+    for query in queries:
+        params = dict(part="id", type="video", q=query,
                       order="relevance" if smoke else "date", maxResults=25 if smoke else 50,
                       publishedAfter=start.isoformat(), publishedBefore=end.isoformat())
+        if query not in ENGLISH_QUERIES:
+            params["relevanceLanguage"] = "vi"
+        token = None
         while True:
             if token:
                 params["pageToken"] = token
-            try:
-                batch, token = fetch_page("search", **params)
-            except YouTubeAPIError as exc:
-                if not (resume and token and str(exc) == "invalidPageToken"):
-                    raise
-                batch, token = [], None
+            batch, token = fetch_page("search", **params)
             ids = [item["id"]["videoId"] for item in batch if item["id"]["videoId"] not in seen]
             print(query, len(batch), "kết quả,", len(ids), "ID mới")
             if ids:
                 data = _api_get("videos", part="snippet,statistics", id=",".join(ids))
-                with db:
-                    for item in data["items"]:
-                        vid, s = item["id"], item["snippet"]
-                        seen.add(vid)
-                        if not start <= datetime.fromisoformat(s["publishedAt"]) < end:
-                            continue
-                        title, desc = s["title"], s.get("description", "")
-                        candidate = matches(title=title, description=desc)
-                        count = item.get("statistics", {}).get("commentCount")
-                        db.execute(
-                            """INSERT OR REPLACE INTO videos (
-                                video_id, title, description, published_at, query,
-                                candidate, comment_count, crawled_at, channel_id
-                            ) VALUES (?,?,?,?,?,?,?,?,?)""",
-                            (vid, title, desc, s["publishedAt"], query, candidate,
-                             count, datetime.now(UTC).isoformat(), s.get("channelId")),
-                        )
-                        if candidate:
-                            print(vid, count, title)
-            if resume:
-                following = query if token else queries[(queries.index(query) + 1) % len(queries)]
-                with db:
-                    db.execute("DELETE FROM cursor")
-                    db.execute("INSERT INTO cursor VALUES (?,?)", (following, token))
-                return
+                seen.update(ids)
+                _upsert_videos(db, data.get("items", []), start, end, query, print_candidates=True)
             if smoke or not token:
                 break
     print("Đã kiểm tra", len(seen), "video riêng biệt")
+    return len(seen)
 
 
-def discover_channels(db, pilot, *, min_videos=2, max_pages=3):
-    """Quét uploads playlist của kênh có >=min_videos ứng viên (rẻ gấp 100 lần search.list)."""
+def discover_channels(db, pilot, *, max_pages=1, max_channel_pages=6):
+    """Quét search.list theo channelId trong khung tuần pilot (round-robin, hạ dần >=2 -> >=1)."""
     start, end = window(pilot)
     with db:
         db.execute("""CREATE TABLE IF NOT EXISTS channel_scans (
             channel_id TEXT PRIMARY KEY, playlist_id TEXT, next_token TEXT,
             done INTEGER DEFAULT 0, updated_at TEXT)""")
+        ensure_columns(
+            db,
+            "channel_scans",
+            (("mode", "TEXT"), ("pages_fetched", "INTEGER")),
+        )
     missing = [
         r[0] for r in db.execute(
             "SELECT video_id FROM videos WHERE candidate=1 AND (channel_id IS NULL OR channel_id='') LIMIT 50"
@@ -211,90 +349,63 @@ def discover_channels(db, pilot, *, min_videos=2, max_pages=3):
                 cid = item.get("snippet", {}).get("channelId")
                 if cid:
                     db.execute("UPDATE videos SET channel_id=? WHERE video_id=?", (cid, item["id"]))
-    row = db.execute(
-        """SELECT v.channel_id, cs.playlist_id, cs.next_token
-           FROM videos v
-           LEFT JOIN channel_scans cs ON cs.channel_id = v.channel_id
-           WHERE v.candidate=1 AND v.channel_id IS NOT NULL AND v.channel_id != ''
-             AND coalesce(cs.done, 0) = 0
-           GROUP BY v.channel_id
-           HAVING count(*) >= ?
-           ORDER BY count(*) DESC, v.channel_id
-           LIMIT 1""",
-        (min_videos,),
-    ).fetchone()
-    if not row:
-        return 0
-    cid, playlist_id, token = row
-    now_iso = datetime.now(UTC).isoformat()
-    if not playlist_id:
-        data = _api_get("channels", part="contentDetails", id=cid)
-        items = data.get("items", [])
-        if not items:
-            with db:
-                db.execute(
-                    "INSERT OR REPLACE INTO channel_scans VALUES (?,?,?,?,?)",
-                    (cid, None, None, 1, now_iso),
-                )
-            return 0
-        playlist_id = items[0]["contentDetails"]["relatedPlaylists"]["uploads"]
-    known = {r[0] for r in db.execute("SELECT video_id FROM videos")}
-    new_ids = []
-    done = False
+    inserted = 0
     for _ in range(max_pages):
-        params = dict(part="snippet", playlistId=playlist_id, maxResults=50)
+        row = db.execute(
+            """SELECT v.channel_id, cs.next_token, cs.mode, coalesce(cs.pages_fetched, 0)
+               FROM videos v
+               LEFT JOIN channel_scans cs ON cs.channel_id = v.channel_id
+               WHERE v.candidate = 1 AND v.channel_id IS NOT NULL AND v.channel_id != ''
+                 AND coalesce(cs.done, 0) = 0
+               GROUP BY v.channel_id
+               HAVING count(*) >= 1
+               ORDER BY (count(*) >= 2) DESC, coalesce(cs.updated_at, '') ASC, count(*) DESC, v.channel_id
+               LIMIT 1"""
+        ).fetchone()
+        if not row:
+            break
+        cid, token, mode, pages_fetched = row
+        if mode != "search":
+            token = None
+            pages_fetched = 0
+        params = dict(
+            part="id",
+            type="video",
+            channelId=cid,
+            order="date",
+            maxResults=50,
+            publishedAfter=start.isoformat(),
+            publishedBefore=end.isoformat(),
+        )
         if token:
             params["pageToken"] = token
-        batch, token = fetch_page("playlistItems", **params)
-        if not batch:
-            done = True
-            break
-        all_older = True
-        parsed_any = False
+        try:
+            batch, next_token = fetch_page("search", **params)
+        except YouTubeAPIError as exc:
+            if not (token and str(exc) == "invalidPageToken"):
+                raise
+            batch, next_token = [], None
+        known = {r[0] for r in db.execute("SELECT video_id FROM videos")}
+        new_ids = []
         for item in batch:
-            s = item.get("snippet", {})
-            vid = s.get("resourceId", {}).get("videoId")
-            pub_raw = s.get("publishedAt")
-            if not pub_raw:
-                all_older = False
-                continue
-            pub = datetime.fromisoformat(pub_raw)
-            parsed_any = True
-            if pub >= start:
-                all_older = False
-            if start <= pub < end and vid and vid not in known:
+            vid = item.get("id", {}).get("videoId")
+            if vid and vid not in known:
                 known.add(vid)
                 new_ids.append(vid)
-        if not token or (parsed_any and all_older):
-            done = True
-            break
-    inserted = 0
-    for i in range(0, len(new_ids), 50):
-        chunk = new_ids[i:i + 50]
-        data = _api_get("videos", part="snippet,statistics", id=",".join(chunk))
+        for i in range(0, len(new_ids), 50):
+            chunk = new_ids[i:i + 50]
+            data = _api_get("videos", part="snippet,statistics", id=",".join(chunk))
+            inserted += _upsert_videos(db, data.get("items", []), start, end, f"channel:{cid}")
+        pages_fetched += 1
+        done = (not next_token) or (pages_fetched >= max_channel_pages)
         with db:
-            for item in data.get("items", []):
-                vid, s = item["id"], item["snippet"]
-                if not start <= datetime.fromisoformat(s["publishedAt"]) < end:
-                    continue
-                title, desc = s["title"], s.get("description", "")
-                candidate = matches(title=title, description=desc)
-                count = item.get("statistics", {}).get("commentCount")
-                before = db.total_changes
-                db.execute(
-                    """INSERT OR IGNORE INTO videos (
-                        video_id, title, description, published_at, query,
-                        candidate, comment_count, crawled_at, channel_id
-                    ) VALUES (?,?,?,?,?,?,?,?,?)""",
-                    (vid, title, desc, s["publishedAt"], f"channel:{cid}",
-                     candidate, count, datetime.now(UTC).isoformat(), s.get("channelId")),
-                )
-                inserted += db.total_changes - before
-    with db:
-        db.execute(
-            "INSERT OR REPLACE INTO channel_scans VALUES (?,?,?,?,?)",
-            (cid, playlist_id, None if done else token, int(done), datetime.now(UTC).isoformat()),
-        )
+            db.execute(
+                """INSERT OR REPLACE INTO channel_scans
+                   (channel_id, playlist_id, next_token, done, updated_at, mode, pages_fetched)
+                   VALUES (?,?,?,?,?,?,?)""",
+                (cid, None, None if done else next_token, int(done),
+                 datetime.now(UTC).isoformat(), "search", pages_fetched),
+            )
     return inserted
 
 

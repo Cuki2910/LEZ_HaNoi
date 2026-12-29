@@ -13,7 +13,7 @@ from cryptography.fernet import Fernet
 from .crawl_youtube import PILOTS, YouTubeAPIError, crawl_video, discover, discover_channels, open_db
 
 
-def collect(db, pilot, *, max_videos=15, budget_seconds=180):
+def collect(db, pilot, *, max_videos=25, budget_seconds=180):
     db.execute("CREATE TABLE IF NOT EXISTS scans(video_id TEXT PRIMARY KEY, scanned_at TEXT)")
     since = (datetime.now(UTC) - timedelta(days=7)).isoformat()
     pending = db.execute("""
@@ -63,10 +63,20 @@ def main():
                 int(os.environ["GITHUB_RUN_NUMBER"]) - 1
             ) % len(PILOTS) == pilot - 1:
                 with open(os.devnull, "w") as sink, redirect_stdout(sink):
-                    discover(db, False, pilot, resume=True)
-                    discover_channels(db, pilot)
-                    collect(db, pilot)
-                print(f"Updated pilot {pilot}")
+                    try:
+                        searched = discover(db, False, pilot, resume=True)
+                        discover_channels(db, pilot, max_pages=1 if searched else 2)
+                        collect(db, pilot)
+                    except YouTubeAPIError as exc:
+                        if str(exc) != "quotaExceeded":
+                            raise
+                        quota_hit = True
+                    else:
+                        quota_hit = False
+                if quota_hit:
+                    print(f"Quota exhausted on pilot {pilot}, keeping partial progress")
+                else:
+                    print(f"Updated pilot {pilot}")
             count, candidates = db.execute("SELECT count(*), total(candidate) FROM videos").fetchone()
             comments, replies = db.execute("SELECT count(*), count(parent_comment_id) FROM comments").fetchone()
             assert not db.execute("PRAGMA foreign_key_check").fetchone()
