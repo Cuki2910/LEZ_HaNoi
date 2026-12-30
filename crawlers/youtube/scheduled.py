@@ -65,10 +65,10 @@ def main():
                 with open(os.devnull, "w") as sink, redirect_stdout(sink):
                     try:
                         searched = discover(db, False, pilot, resume=True)
-                        discover_channels(db, pilot, max_pages=1 if searched else 2)
+                        discover_channels(db, pilot, max_pages=2 if searched else 3)
                         collect(db, pilot)
                     except YouTubeAPIError as exc:
-                        if str(exc) != "quotaExceeded":
+                        if str(exc) not in {"quotaExceeded", "HTTP 429"}:
                             raise
                         quota_hit = True
                     else:

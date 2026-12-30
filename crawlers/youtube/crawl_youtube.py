@@ -78,7 +78,13 @@ def youtube_queries(pilot):
         )
     )
 _last_call_at = 0.0
-_ROTATE_REASONS = {"quotaExceeded", "dailyLimitExceeded"}
+_ROTATE_REASONS = {
+    "quotaExceeded",
+    "dailyLimitExceeded",
+    "rateLimitExceeded",
+    "userRateLimitExceeded",
+    "RESOURCE_EXHAUSTED",
+}
 _KEY_SPLIT_RE = re.compile(r"[\s,;]+")
 _NUMBERED_KEY_RE = re.compile(r"^YOUTUBE_API_KEY_(\d+)$")
 _exhausted_keys: set[str] = set()
@@ -150,7 +156,12 @@ def _api_get(path, **params):
                     _key_index = idx
                     return json.load(resp)
             except HTTPError as exc:
-                if exc.code not in (408, 429, 500, 502, 503, 504):
+                if exc.code == 429:
+                    _exhausted_keys.add(key)
+                    _key_index = (idx + 1) % len(keys)
+                    rotated = True
+                    break
+                if exc.code not in (408, 500, 502, 503, 504):
                     try:
                         error = json.load(exc)["error"]
                         reason = error.get("errors", [{}])[0].get("reason", error.get("status"))
