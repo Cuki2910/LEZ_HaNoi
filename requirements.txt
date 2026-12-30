@@ -1,0 +1,3 @@
+patchright==1.64.4
+playwright==1.63.0
+python-dotenv==1.2.2
