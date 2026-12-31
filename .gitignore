@@ -26,6 +26,14 @@ __pycache__/
 !/data/threads/pilot_*/uncertain_*.csv
 !/data/threads/pilot_*/urls_*.txt
 !/data/threads/pilot_*/threads_*.jsonl
+!/data/news/
+/data/news/*
+!/data/news/pilot_*/
+/data/news/pilot_*/*
+!/data/news/pilot_*/discovery_*.csv
+!/data/news/pilot_*/uncertain_*.csv
+!/data/news/pilot_*/urls_*.txt
+!/data/news/pilot_*/news_*.jsonl
 *.log
 *.db
 *.sqlite*
