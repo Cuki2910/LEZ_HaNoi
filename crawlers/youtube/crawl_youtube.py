@@ -10,14 +10,13 @@ import urllib.request
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from itertools import islice
-from pathlib import Path
 from urllib.error import HTTPError, URLError
 
 from crawlers.lez_hanoi.filter import matches
-from crawlers.lez_hanoi.pilots import PILOTS, QUERIES, window
+from crawlers.lez_hanoi.pilots import DATA as PHASE_DATA, PILOTS, QUERIES, window
 from crawlers.lez_hanoi.records import author_hash, ensure_columns
 
-DATA = Path(__file__).resolve().parents[2] / "data/youtube"
+DATA = PHASE_DATA / "youtube"
 BASE_URL = "https://www.googleapis.com/youtube/v3"
 YOUTUBE_EXTRA_QUERIES = (
     "xe xăng Hà Nội",
@@ -40,29 +39,15 @@ YOUTUBE_EXTRA_QUERIES = (
     "#camxemayxang",
     "#vanhdai1",
 )
-YOUTUBE_PILOT_QUERIES = {
-    1: (
-        "vùng phát thải thấp Hoàn Kiếm",
-        "vùng phát thải thấp Ba Đình",
-        "Hà Nội thí điểm vùng phát thải thấp",
-    ),
-    2: (
-        "Chỉ thị 20 cấm xe xăng",
-        "VĐ1 cấm xe xăng",
-        "cấm xe máy xăng từ 1/7/2026",
-        "bỏ xe xăng Hà Nội",
-    ),
-    3: (
-        "bắt đầu vùng phát thải thấp Hà Nội",
-        "thí điểm cấm xe xăng Vành đai 1",
-        "Cửa Nam vùng phát thải thấp",
-    ),
-    4: (
-        "mở rộng LEZ Hà Nội",
-        "xe máy công nghệ xăng Hà Nội",
-        "Nghị quyết 68 Hà Nội xe máy",
-    ),
-}
+YOUTUBE_PHASE_QUERIES = (
+    "bắt đầu vùng phát thải thấp Hà Nội",
+    "thí điểm cấm xe xăng Vành đai 1",
+    "Cửa Nam vùng phát thải thấp",
+    "vùng phát thải thấp Hoàn Kiếm",
+    "cấm xe Hồ Gươm",
+    "cấm xe phố cổ Hà Nội",
+    "xe buýt miễn phí Vành đai 1",
+)
 ENGLISH_QUERIES = {"Hanoi low emission zone", "Hanoi ban petrol motorbike"}
 SEARCH_ORDERS = ("viewCount", "relevance", "date")
 _ORDER_MAX_PAGES = {"viewCount": 3, "relevance": 3, "date": 10}
@@ -73,7 +58,7 @@ def youtube_queries(pilot):
         dict.fromkeys(
             PILOTS[pilot][1]
             + QUERIES
-            + YOUTUBE_PILOT_QUERIES.get(pilot, ())
+            + YOUTUBE_PHASE_QUERIES
             + YOUTUBE_EXTRA_QUERIES
         )
     )
@@ -337,7 +322,7 @@ def discover(db, smoke, pilot, *, resume=False, refresh_days=7):
 
 
 def discover_channels(db, pilot, *, max_pages=1, max_channel_pages=6):
-    """Quét search.list theo channelId trong khung tuần pilot (round-robin, hạ dần >=2 -> >=1)."""
+    """Quét search.list theo channelId trong khung ngày của đợt (round-robin, hạ dần >=2 -> >=1)."""
     start, end = window(pilot)
     with db:
         db.execute("""CREATE TABLE IF NOT EXISTS channel_scans (
@@ -472,7 +457,7 @@ def crawl_video(db, vid, smoke, pilot):
     start, end = window(pilot)
     row = db.execute("SELECT published_at FROM videos WHERE video_id=? AND candidate=1", (vid,)).fetchone()
     if not row or not start <= datetime.fromisoformat(row[0]) < end:
-        raise ValueError(f"{vid} không thuộc danh sách ứng viên pilot {pilot}")
+        raise ValueError(f"{vid} không thuộc danh sách ứng viên của đợt")
     threads = pages("commentThreads", videoId=vid, part="snippet,replies", textFormat="plainText",
                     maxResults=20 if smoke else 100)
     for batch in islice(threads, 1 if smoke else None):
@@ -500,19 +485,16 @@ def crawl_video(db, vid, smoke, pilot):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--smoke", action="store_true", help="Chạy mẫu riêng cho từng pilot")
-    parser.add_argument("--pilot", type=int, choices=PILOTS, help="Mặc định tìm cả bốn pilot")
+    parser.add_argument("--smoke", action="store_true", help="Chạy mẫu nhỏ, lưu riêng")
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("search", help="Tìm ứng viên LEZ")
     collect = actions.add_parser("comments", help="Lấy bình luận cho video đã duyệt")
     collect.add_argument("video_ids", nargs="+")
     args = parser.parse_args()
-    if args.action == "comments" and not args.pilot:
-        parser.error("Cần chọn --pilot khi lấy bình luận")
-    for pilot in [args.pilot] if args.pilot else PILOTS:
-        folder = DATA / f"pilot_{pilot}"
+    for pilot in PILOTS:
+        folder = DATA
         folder.mkdir(parents=True, exist_ok=True)
-        print(f"Pilot {pilot} từ {PILOTS[pilot][0]}")
+        print("Từ", *(day.isoformat() for day in window(pilot)))
         with closing(open_db(folder / ("smoke.sqlite" if args.smoke else "lez.sqlite"))) as db:
             if args.action == "search":
                 discover(db, args.smoke, pilot)

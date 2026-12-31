@@ -8,7 +8,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock
 from pathlib import Path
 
-from .watchdog import CONTROL, DATA, FRAME, PILOTS, PROGRESS, atomic
+from crawlers.lez_hanoi.pilots import FACEBOOK_QUERIES, PILOTS
+
+from .watchdog import CONTROL, DATA, FRAME, PROGRESS, atomic
 
 HOST = "127.0.0.1:8766"
 
@@ -17,7 +19,7 @@ def report():
     state = json.loads(PROGRESS.read_text()) if PROGRESS.exists() else {"status": "Chưa chạy"}
     rows = []
     for pilot, (date, _) in PILOTS.items():
-        path = DATA / f"pilot_{pilot}" / ("expanded.sqlite" if state.get("expanded") else "watch.sqlite")
+        path = DATA / ("expanded.sqlite" if state.get("expanded") else "watch.sqlite")
         stats = Counter()
         if path.exists():
             with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as db:
@@ -40,7 +42,7 @@ def report():
         for line in log.read_text().splitlines():
             if line.endswith("}"):
                 errors[json.loads(line)["reason"]] += 1
-    return dict(state, rows=rows, errors=errors, preview=FRAME.exists(), now=time.time())
+    return dict(state, rows=rows, errors=errors, queries=len(FACEBOOK_QUERIES), preview=FRAME.exists(), now=time.time())
 
 
 class Handler(BaseHTTPRequestHandler):

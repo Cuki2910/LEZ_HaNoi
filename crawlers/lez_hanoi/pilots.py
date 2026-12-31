@@ -1,4 +1,6 @@
+"""Một đợt chạy duy nhất. Bốn pilot cũ chỉ còn trong lịch sử Git và dữ liệu cũ."""
 from datetime import datetime, timedelta
+from pathlib import Path
 
 QUERIES = (
     "vùng phát thải thấp Hà Nội",
@@ -10,14 +12,26 @@ QUERIES = (
     "#lezhanoi",
     "#camxexanghanoi",
 )
+PHASE = "dot_2026-07-01_10"
+RUN_ID = 20260701
+DAYS = 10
 PILOTS = {
-    1: ("2024-12-12", (QUERIES[0], QUERIES[2])),
-    2: ("2025-07-12", ("cấm xe xăng Hà Nội", QUERIES[1])),
-    3: ("2026-07-01", ("thí điểm vùng phát thải thấp Hà Nội", QUERIES[3])),
-    4: ("2026-12-21", ("mở rộng vùng phát thải thấp Hà Nội", "xe ôm công nghệ xăng Hoàn Kiếm")),
+    RUN_ID: ("2026-07-01", ("thí điểm vùng phát thải thấp Hà Nội", QUERIES[3])),
 }
+FACEBOOK_QUERIES = tuple(dict.fromkeys(PILOTS[RUN_ID][1] + QUERIES + (
+    "vùng phát thải thấp Hoàn Kiếm",
+    "cấm xe xăng Hà Nội",
+    "cấm xe Hồ Gươm",
+    "cấm xe phố cổ Hà Nội từ 19h",
+    "dắt xe về nhà Hoàn Kiếm",
+    "xe buýt miễn phí Vành đai 1",
+    "xe ôm công nghệ xăng Hoàn Kiếm",
+)))
+DATA = Path(__file__).resolve().parents[2] / "data" / PHASE
+# Dashboard bỏ qua các lượt GitHub Actions của đợt trước.
+RUNS_SINCE = "2026-12-31T09:03:06Z"
 
 
 def window(pilot):
     start = datetime.fromisoformat(PILOTS[pilot][0] + "T00:00:00+07:00")
-    return start, start + timedelta(days=7)
+    return start, start + timedelta(days=DAYS)

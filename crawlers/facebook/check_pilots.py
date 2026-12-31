@@ -1,21 +1,23 @@
-"""Kiểm tra bốn mẫu Facebook đã lưu, không mở trình duyệt."""
+"""Kiểm tra dữ liệu Facebook của đợt hiện tại đã lưu, không mở trình duyệt."""
 import argparse
 from contextlib import closing
 from datetime import datetime
 import sqlite3
 
-from .watchdog import DATA, PILOTS, window, fb
+from crawlers.lez_hanoi.pilots import FACEBOOK_QUERIES as queries, PILOTS
+
+from .watchdog import DATA, window, fb
 
 
 def check(expanded=False):
     ids = set()
-    for pilot, (_, queries) in PILOTS.items():
-        path = DATA / f"pilot_{pilot}" / ("expanded.sqlite" if expanded else "watch.sqlite")
+    for pilot in PILOTS:
+        path = DATA / ("expanded.sqlite" if expanded else "watch.sqlite")
         start, end = window(pilot)
         with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as db:
             assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
             searches = dict(db.execute("SELECT query,state FROM searches"))
-            remaining = db.execute("SELECT count(*) FROM queue WHERE state IN ('error','pending')").fetchone()[0]
+            remaining = db.execute("SELECT count(*) FROM queue WHERE state IN ('error','pending','deferred')").fetchone()[0]
             if expanded:
                 print("Truy vấn", list(searches.values()), "Chờ hoặc lỗi", remaining)
             else:

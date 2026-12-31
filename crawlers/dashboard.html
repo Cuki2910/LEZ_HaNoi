@@ -225,7 +225,7 @@ footer{
 
   <figure>
     <div class="table-head">
-      <figcaption>Kết quả theo pilot</figcaption>
+      <figcaption>Kết quả đợt 1/7 đến 10/7/2026</figcaption>
       <small id="tableNote" style="color:var(--muted);font-size:12px"></small>
     </div>
     <table id="pilotTable"><thead></thead><tbody></tbody><tfoot></tfoot></table>
@@ -519,7 +519,7 @@ function renderFacebookLocal(d) {
   const wPend = found ? (pending * 100 / found).toFixed(2) : 0
 
   const stepLine = d.step
-    ? `${esc(d.step)}${d.pilot ? ` · Pilot ${esc(d.pilot)}` : ''}${d.query ? ` · “${esc(d.query)}”` : ''}`
+    ? `${esc(d.step)}${d.query ? ` · “${esc(d.query)}”` : ''}`
     : 'Chưa có tiến trình gần đây'
   const incSummary = (d.incidents || []).slice(0, 3).map(([r, c]) => `${r} (${c})`).join(', ')
 
@@ -604,7 +604,7 @@ function renderTable(data) {
   }
 
   thead.innerHTML =
-    `<tr><th rowspan="2" class="col-label">Tuần pilot</th>${groups.map(g => `<th colspan="${g.span}" class="col-group${g.sep ? ' sep' : ''}">${esc(g.label)}</th>`).join('')}</tr>` +
+    `<tr><th rowspan="2" class="col-label">Đợt</th>${groups.map(g => `<th colspan="${g.span}" class="col-group${g.sep ? ' sep' : ''}">${esc(g.label)}</th>`).join('')}</tr>` +
     `<tr>${cols.map(c => `<th class="col-num${c.sep ? ' sep' : ''}">${esc(c.label)}</th>`).join('')}</tr>`
 
   const totals = cols.map(() => 0)
@@ -619,7 +619,7 @@ function renderTable(data) {
       const cls = ['col-num', c.sep ? 'sep' : '', c.cls || '', c.clsFn ? c.clsFn(v) : '', (v === null || v === undefined) ? 'muted' : ''].filter(Boolean).join(' ')
       return `<td class="${cls}">${num(v)}</td>`
     }).join('')
-    return `<tr><td class="col-label">Pilot ${esc(p)}<span>${esc(fmtWin(meta))}</span></td>${cells}</tr>`
+    return `<tr><td class="col-label">Đợt hiện tại<span>${esc(fmtWin(meta))}</span></td>${cells}</tr>`
   }).join('')
 
   tfoot.innerHTML = `<tr><td class="col-label">Tổng cộng</td>${cols.map((c, i) => {

@@ -18,11 +18,12 @@ import zlib
 
 from cryptography.fernet import Fernet
 
-from .lez_hanoi.pilots import PILOTS, window
+from .lez_hanoi.pilots import DATA, PHASE, PILOTS, RUN_ID, RUNS_SINCE, window
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = "127.0.0.1:8767"
-FB_DATA = ROOT / "data/facebook"
+FB_DATA = DATA / "facebook"
+ARTIFACT = f"youtube-{PHASE}"
 CRON_MINUTES = (3, 8, 13, 18, 23, 28, 33, 38, 43, 48, 53, 58)
 VN_TZ = timezone(timedelta(hours=7))
 CHART_RANGES = {"1h": 3600, "6h": 6 * 3600, "24h": 24 * 3600}
@@ -142,9 +143,9 @@ def counts(run):
     rows = {}
     ts_list: list[float] = []
     with TemporaryDirectory() as folder:
-        gh("run", "download", str(run), "-n", "youtube-pilots", "-D", folder)
+        gh("run", "download", str(run), "-n", ARTIFACT, "-D", folder)
         for p in PILOTS:
-            blob = (Path(folder) / f"pilot_{p}.enc").read_bytes()
+            blob = (Path(folder) / f"{PHASE}.enc").read_bytes()
             with closing(sqlite3.connect(":memory:")) as db:
                 db.deserialize(zlib.decompress(cipher.decrypt(blob)))
                 tables = _table_names(db)
@@ -193,6 +194,7 @@ def youtube_cloud():
             "databaseId,createdAt,updatedAt,status,conclusion,event",
         )
     )
+    runs = [r for r in runs if r["createdAt"] >= RUNS_SINCE]
     if not runs:
         return {
             "active": active,
@@ -203,8 +205,10 @@ def youtube_cloud():
             "id": None,
             "sample": None,
             "next_tick": _next_cron_tick_ms() if active else None,
-            "rows": {},
+            "rows": {str(RUN_ID): dict.fromkeys(
+                ("videos", "candidates", "comments", "roots", "replies", "scanned"), 0)},
             "runs": [],
+            "_timestamps": (),
         }
 
     latest = runs[0]
@@ -267,8 +271,8 @@ def facebook_local():
     watch_comments = 0
     latest_mtime = 0
     for p in PILOTS:
-        expanded_path = FB_DATA / f"pilot_{p}/expanded.sqlite"
-        watch_path = FB_DATA / f"pilot_{p}/watch.sqlite"
+        expanded_path = FB_DATA / "expanded.sqlite"
+        watch_path = FB_DATA / "watch.sqlite"
         if watch_path.exists():
             with closing(_open_ro(watch_path)) as wdb:
                 wtables = _table_names(wdb)
@@ -335,7 +339,7 @@ def facebook_local():
             "db_name": db_path.name,
             "found": int(q_counts.total()),
             "sampled": int(q_counts.get("sampled") or 0),
-            "pending": int(q_counts.get("pending") or 0),
+            "pending": int((q_counts.get("pending") or 0) + (q_counts.get("deferred") or 0)),
             "off_topic": int(q_counts.get("off_topic") or 0),
             "unverified": int(q_counts.get("unverified") or 0),
             "no_visible_comments": int(q_counts.get("no_visible_comments") or 0),

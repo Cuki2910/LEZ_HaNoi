@@ -65,6 +65,14 @@ def matches(title='',body='',caption='',description='',hashtags=()):
         return any(key in s for s in plain)
     return test(TREE)
 
+ROUNDUP = re.compile(r'^(?:\W|\d)*(?:ban tin|diem tin|cum tin|tin nhanh|tin nong|thoi su|bao chi trong ngay)\b')
+
+def low_priority(text):
+    """Bài nên đọc sau: chỉ khớp nhờ hashtag, là bản tin tổng hợp hoặc chỉ khớp ở phần sau. Không loại bài."""
+    text = unicodedata.normalize('NFKC',text or '')
+    return (not matches(body=re.sub(r'#\w+',' ',text)) or not matches(body=text[:600])
+            or bool(ROUNDUP.match(norm(text[:120]))))
+
 if __name__=='__main__':
     cases=[
         (True,dict(title='Vùng phát thải thấp',body='Hà Nội mở rộng thí điểm')),
@@ -85,4 +93,7 @@ if __name__=='__main__':
         (False,dict(title='Hà Nội',body='Giảm giá điện thoại'))]
     for expected,data in cases:
         assert matches(**data)==expected, data
-    print(len(cases),'tests OK')
+    assert low_priority('Xe xăng còn chạy được #camxexanghanoi')
+    assert low_priority('ĐIỂM TIN SÁNG 1/7: Hà Nội thí điểm vùng phát thải thấp')
+    assert not low_priority('Hà Nội thí điểm vùng phát thải thấp từ 1/7')
+    print(len(cases)+3,'tests OK')

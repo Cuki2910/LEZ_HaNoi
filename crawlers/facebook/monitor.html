@@ -7,11 +7,11 @@ header,nav,#numbers{display:flex;justify-content:space-between;gap:6px;align-ite
 #numbers{margin:24px 0}strong{display:block;font:normal 32px Georgia}small,footer{color:#526860}table{font-size:13px;text-align:right;width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}td,th{padding:10px 2px;border-bottom:1px solid #d4dfd5}td:first-child,th:first-child{text-align:left}tr.active{background:#dcefe6}h2{margin:25px 0 8px}img{width:100%;max-height:310px;object-fit:contain;object-position:top}footer{font-size:12px;margin-top:18px}#errors{white-space:pre-line;font-size:13px}
 </style>
 <header>LEZ Hà Nội / Facebook <span id="state" role="status"></span></header>
-<h1 id="title">Bốn tuần pilot</h1><div id="step"></div>
+<h1 id="title">1/7 đến 10/7/2026</h1><div id="step"></div>
 <div id="numbers"></div>
 <nav><button value="pause">Tạm dừng</button><button value="run">Tiếp tục</button><button value="stop">Dừng</button></nav>
-<h2>Tiến độ từng tuần</h2>
-<table><thead><tr><th>Tuần</th><th>Tìm</th><th>URL</th><th>Đã lấy</th><th>BL</th><th>Lỗi</th></tr></thead><tbody></tbody></table>
+<h2>Tiến độ</h2>
+<table><thead><tr><th>Từ ngày</th><th>Tìm</th><th>URL</th><th>Đã lấy</th><th>BL</th><th>Lỗi</th></tr></thead><tbody></tbody></table>
 <small>BL gồm phản hồi. Tìm gồm cả truy vấn đang lấy mẫu. Đã lấy tính cả bài đang đọc.</small>
 <section hidden><h2>Bài công khai đang đọc</h2><img alt="Nội dung bài Facebook"></section>
 <h2>Sự cố đã ghi nhận</h2><div id="errors"></div><footer></footer>
@@ -22,14 +22,14 @@ async function refresh(){
  const s=await (await fetch('/status')).json(),sum=k=>s.rows.reduce((a,r)=>a+(r[k]||0),0)
  const done=/^Đã |Cần kiểm tra|Chưa chạy/.test(s.status)
  el('#state').textContent=s.status
- el('#title').textContent=done?'Bốn tuần pilot':'Pilot '+(s.pilot||'')+' · '+s.step
- el('#step').textContent=done?(sum('searched')+sum('partial'))+' / 8 truy vấn đã chạy':s.query||''
+ el('#title').textContent=done?'1/7 đến 10/7/2026':s.step
+ el('#step').textContent=done?(sum('searched')+sum('partial'))+' / '+s.queries+' truy vấn đã chạy':s.query||''
  el('#numbers').innerHTML=['URL','Bài đã lấy','BL gốc','Phản hồi'].map((t,i)=>'<div><strong>'+[sum('found'),sum('read'),sum('comments')-sum('replies'),sum('replies')][i]+'</strong>'+t+'</div>').join('')
- el('tbody').innerHTML=s.rows.map(r=>'<tr class="'+(!done&&r.pilot===s.pilot?'active':'')+'">'+[r.date.split('-').reverse().join('/'),((r.searched||0)+(r.partial||0))+'/2',r.found,r.read,r.comments,r.error].map(x=>'<td>'+(x||0)+'</td>').join('')+'</tr>').join('')
+ el('tbody').innerHTML=s.rows.map(r=>'<tr class="'+(!done&&r.pilot===s.pilot?'active':'')+'">'+[r.date.split('-').reverse().join('/'),((r.searched||0)+(r.partial||0))+'/'+s.queries,r.found,r.read,r.comments,r.error].map(x=>'<td>'+(x||0)+'</td>').join('')+'</tr>').join('')
  el('#errors').textContent=Object.entries(s.errors).map(([k,n])=>n+' × '+k).join('\n')||'Chưa có lỗi'
  el('section').hidden=!s.preview
  if(s.preview)el('img').src='/preview?'+Date.now()
- el('footer').textContent='Cập nhật '+new Date(s.at*1000).toLocaleTimeString('vi-VN')+(s.expanded?' · Mở rộng · '+sum('pending')+' URL chờ':' · Mẫu thử')
+ el('footer').textContent='Cập nhật '+new Date(s.at*1000).toLocaleTimeString('vi-VN')+(s.expanded?' · Mở rộng · '+(sum('pending')+sum('deferred'))+' URL chờ':' · Mẫu thử')
  document.querySelectorAll('button').forEach(b=>b.disabled=done)
  }catch{el('#state').textContent='Mất kết nối'}
 }

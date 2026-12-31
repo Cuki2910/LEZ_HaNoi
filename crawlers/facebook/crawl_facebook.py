@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 from playwright.sync_api import Error, sync_playwright
 
 from crawlers.lez_hanoi.filter import matches
-from crawlers.lez_hanoi.pilots import PILOTS, window
+from crawlers.lez_hanoi.pilots import DATA, FACEBOOK_QUERIES, RUN_ID, window
 from crawlers.lez_hanoi.records import author_hash, ensure_columns
 
 PROJECT = Path(__file__).resolve().parents[2]
@@ -328,7 +328,7 @@ def quality_view(db):
 def capture(db, page, pilot, url, body, published, checkpoint=None, seen=None):
     start, end = window(pilot)
     if not start <= datetime.fromisoformat(published) < end or post_url(page.url) != url:
-        raise ValueError("Sai bài hoặc ngoài tuần pilot")
+        raise ValueError("Sai bài hoặc ngoài khoảng ngày")
     page.evaluate(_INIT_COMMENT_CAPTURE_JS, {"targetUrl": url, "expectedBody": body})
     if page.locator("html").get_attribute(_TARGET_RESOLVED_ATTR) != "1":
         raise ValueError("Không xác định được vùng bình luận của bài")
@@ -423,11 +423,10 @@ def open_browser(pw, env_cookies, *, headless=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--pilot", type=int, choices=PILOTS, required=True)
     parser.add_argument("--env-cookies", action="store_true", help="Dùng phiên .env trong cửa sổ tạm")
     args = parser.parse_args()
-    pilot = args.pilot
-    folder = PROJECT / "data/facebook" / f"pilot_{pilot}"
+    pilot = RUN_ID
+    folder = DATA / "facebook"
     folder.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as pw, closing(sqlite3.connect(folder / "lez.sqlite")) as db:
         browser = open_browser(pw, args.env_cookies)
@@ -440,7 +439,7 @@ def main():
             search.wait_for_selector('[role="navigation"]', timeout=0)
         page = browser.new_page()
         page.set_default_timeout(5000)
-        for query in PILOTS[pilot][1]:
+        for query in FACEBOOK_QUERIES:
             search.bring_to_front()
             search.goto(search_url(query, pilot), wait_until="domcontentloaded")
             print(f"Tìm {query}. Đăng nhập nếu cần. Chỉ chọn bài công khai.")
@@ -455,7 +454,7 @@ def main():
                     body, published = read_post(page, url)
                     start, end = window(pilot)
                     if not start <= datetime.fromisoformat(published) < end:
-                        print("Ngoài tuần pilot", published)
+                        print("Ngoài khoảng ngày", published)
                         continue
                     print(published, body[:300])
                     if input("Bài công khai, đúng chủ đề LEZ Vành đai 1 Hà Nội? [y/N] ").lower() != "y":

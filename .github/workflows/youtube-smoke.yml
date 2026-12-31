@@ -11,19 +11,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Search all four pilots
+      - name: Search current run
         env:
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
         run: python3 -m crawlers.youtube.crawl_youtube --smoke search > /dev/null
-      - name: Verify pilot databases
+      - name: Verify database
         shell: python
         run: |
           import sqlite3
 
-          total = 0
-          for pilot in range(1, 5):
-              with sqlite3.connect(f"file:data/youtube/pilot_{pilot}/smoke.sqlite?mode=ro", uri=True) as db:
-                  count, candidates = db.execute("SELECT count(*), total(candidate) FROM videos").fetchone()
-                  print(f"Pilot {pilot}: {count} videos, {int(candidates)} candidates")
-                  total += count
-          assert total, "No videos returned across all pilots"
+          with sqlite3.connect("file:data/dot_2026-07-01_10/youtube/smoke.sqlite?mode=ro", uri=True) as db:
+              count, candidates = db.execute("SELECT count(*), total(candidate) FROM videos").fetchone()
+              print(f"{count} videos, {int(candidates)} candidates")
+          assert count, "No videos returned"

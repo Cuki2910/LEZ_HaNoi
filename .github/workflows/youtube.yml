@@ -1,14 +1,16 @@
-name: YouTube pilot crawl
+name: YouTube 1-10/7/2026 crawl
 on:
   schedule:
     - cron: '3,8,13,18,23,28,33,38,43,48,53,58 * * * *'
   workflow_dispatch:
     inputs:
       recovery:
-        description: Run one pilot for a missed scheduled tick
+        description: Catch up a missed scheduled tick
         type: boolean
         default: false
-concurrency: youtube-pilots
+concurrency: youtube-crawl
+env:
+  ARTIFACT: youtube-dot_2026-07-01_10
 permissions:
   contents: read
   actions: read
@@ -26,23 +28,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          last=$(gh run list -w youtube.yml -b main -s success -L 1 --json databaseId --jq '.[0].databaseId // empty')
-          if [ -n "$last" ]; then
-            gh run download "$last" -n youtube-pilots -D snapshot
-            for p in 1 2 3 4; do test -s "snapshot/pilot_$p.enc"; done
+          art=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$ARTIFACT&per_page=20" \
+            --jq '[.artifacts[] | select(.workflow_run.head_branch=="main")][0] // empty')
+          if [ -n "$art" ]; then
+            test "$(jq -r .expired <<< "$art")" = false
+            gh run download "$(jq -r .workflow_run.id <<< "$art")" -n "$ARTIFACT" -D snapshot
+            test -s snapshot/dot_2026-07-01_10.enc
           fi
       - name: Search YouTube
         env:
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
           YOUTUBE_API_KEYS: ${{ secrets.YOUTUBE_API_KEYS }}
           YT_HANDLE_SALT: ${{ secrets.YT_HANDLE_SALT }}
-          RECOVERY: ${{ inputs.recovery }}
           YT_SNAPSHOT_KEY: ${{ secrets.YT_SNAPSHOT_KEY }}
         run: /usr/bin/python3 -m crawlers.youtube.scheduled
       - uses: actions/upload-artifact@v4
         with:
-          name: youtube-pilots
+          name: ${{ env.ARTIFACT }}
           path: snapshot/*.enc
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 14
           compression-level: 0
