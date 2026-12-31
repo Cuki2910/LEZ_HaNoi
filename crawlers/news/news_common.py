@@ -59,23 +59,16 @@ OUTLETS = {
     },
     "vietnamnet": {
         "publisher_name": "VietnamNet",
-        # Search (/tim-kiem?q=) is bot-protected -- confirmed live
-        # 2026-08-09: a real browser gets genuine query-filtered results,
-        # plain HTTP always gets served a generic fallback page regardless
-        # of query (not a caching artifact -- retried with cache-busting
-        # params, still failed). Article pages and the comment API are
-        # both open/unprotected. Discovery uses these category RSS feeds
-        # instead (all confirmed live, 200 + ~1000 items each) with
-        # client-side keyword filtering -- see adapters/vietnamnet.py.
-        "rss_categories": ["thoi-su", "giao-thong", "doi-song"],
-        "article_url_pattern": re.compile(r"^https://vietnamnet\.vn/[a-z0-9-]+-\d+\.html$"),
+        # Discovery reads the monthly article sitemaps (adapters/vietnamnet.py);
+        # search is disallowed by robots.txt. Some article URLs end in -pre<id>.html.
+        "article_url_pattern": re.compile(r"^https://vietnamnet\.vn/[a-z0-9-]+-(?:pre)?\d+\.html$"),
         # Real JSON REST API (unlike Thanh Nien's HTML fragments) --
         # confirmed live 2026-08-09. Replies reuse this same endpoint via
         # a ParentId param, no separate reply-listing endpoint exists.
         "comment_api": "https://comment.vietnamnet.vn/api/Comment/Gets",
         "website_id": "000003",
         "source_class": "policy_search",
-        "discovery_mode": "rss",
+        "discovery_mode": "sitemap",
     },
 }
 
@@ -181,11 +174,7 @@ def to_record(
         "topic_rule": topic_rule,
         "matched_groups": list(matched_groups_),
         "discovery_query": discovery_query,
-        # VietnamNet's search route is bot-protected (confirmed live
-        # 2026-08-09), so its discovery mechanism is RSS-feed filtering, not
-        # a live search index -- "search" would misrepresent that outlet's
-        # records. Defaults to "search" so VnExpress/Thanh Nien (both true
-        # keyword search) are unaffected.
+        # "sitemap" for VietnamNet; VnExpress and Thanh Nien default to "search".
         "discovery_mode": discovery_mode,
         "source_class": source_class,
         "sources_version": SOURCES_VERSION,

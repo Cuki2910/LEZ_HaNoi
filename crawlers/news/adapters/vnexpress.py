@@ -14,7 +14,10 @@ _TITLE_PATTERN = re.compile(r"<title>([^<]*)</title>", re.IGNORECASE)
 _COMPONENT_INPUT_PATTERN = re.compile(r"data-component-input='(\{[^']*\})'")
 # Article body container, confirmed live 2026-07-29 against a real article.
 # Used for gating only (plan §5) -- text is discarded after, never stored.
-_BODY_PATTERN = re.compile(r'<article class="fck_detail ?">(.*?)</article>', re.DOTALL)
+# Photo articles add attributes (id="lightgallery"), so allow anything after the class.
+_BODY_PATTERN = re.compile(r'<article class="fck_detail\b[^>]*>(.*?)</article>', re.DOTALL)
+# The lead paragraph sits above the article body.
+_LEAD_PATTERN = re.compile(r'<p class="description">(.*?)</p>', re.DOTALL)
 _TAG_PATTERN = re.compile(r"<[^>]+>")
 _QUOTE_PREFIX_PATTERN = re.compile(r'^"[^"]*"<br\s*/?>\s*', re.IGNORECASE)
 _BR_PATTERN = re.compile(r"<br\s*/?>", re.IGNORECASE)
@@ -71,6 +74,51 @@ def discover_urls(outlet, keyword, max_results, since=None, until=None,
     return seen
 
 
+# Sections listed by date. The giao thong section sits under thoi-su.
+SECTIONS = {
+    "thoi-su": 1001005,
+    "kinh-doanh": 1003159,
+    "phap-luat": 1001007,
+    "khoa-hoc-cong-nghe": 1006219,
+    "oto-xe-may": 1001006,
+    "doi-song": 1002966,
+    "bat-dong-san": 1005628,
+    "goc-nhin": 1003450,
+}
+# Undocumented page (observed 2026-12-31): every article of one section between two
+# epoch timestamps, about 29 links per page.
+_LISTING_URL = ("https://vnexpress.net/category/day/cateid/{cid}/fromdate/{start}/todate/{end}"
+                "/allcate/{cid}/page/{page}")
+_LISTING_LINK_PATTERN = re.compile(r'href=["\']?(https://vnexpress\.net/[a-z0-9-]+-\d{7,}\.html)')
+MAX_LISTING_PAGES = 100
+
+
+def list_candidates(since, until):
+    """{article_url: section} for every article the sections list in [since, until]."""
+    found = {}
+    for section, cid in SECTIONS.items():
+        seen = set()
+        try:
+            for page in range(1, MAX_LISTING_PAGES + 1):
+                html = fetch_text(_LISTING_URL.format(
+                    cid=cid, start=int(since.timestamp()), end=int(until.timestamp()), page=page))
+                new = [u for u in dict.fromkeys(_LISTING_LINK_PATTERN.findall(html)) if u not in seen]
+                if not new:
+                    break
+                seen.update(new)
+                for url in new:
+                    found.setdefault(url, section)
+                time.sleep(_PAGE_DELAY_SECONDS)
+            else:
+                print(f"  [WARNING] {section}: stopped at {MAX_LISTING_PAGES} pages, more may exist")
+        except OSError as exc:  # URLError is an OSError
+            print(f"  [LIST ERROR] {section}: {exc!r}")
+        print(f"  list {section}: {len(seen)} articles")
+        if not seen:
+            print(f"  [WARNING] {section} returned nothing; the listing page may have changed")
+    return found
+
+
 def extract_meta(html):
     """(title, body_text, published_at, comment_ids_dict_or_None). ids is
     None if the page has no comment widget (e.g. some video/live pages) --
@@ -83,6 +131,11 @@ def extract_meta(html):
     body_text = ""
     if body_match:
         body_text = re.sub(r"\s+", " ", _TAG_PATTERN.sub(" ", body_match.group(1))).strip()
+
+    lead_match = _LEAD_PATTERN.search(html or "")
+    if lead_match:
+        lead = re.sub(r"\s+", " ", _TAG_PATTERN.sub(" ", lead_match.group(1))).strip()
+        body_text = f"{lead} {body_text}".strip()
 
     date_match = _DATE_PUBLISHED_PATTERN.search(html or "")
     published_at = date_match.group(1) if date_match else ""

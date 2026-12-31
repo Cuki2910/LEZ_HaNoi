@@ -1,7 +1,9 @@
 """Per-outlet adapter registry (docs/plans/newspaper_plan.md §2, §11).
 
 Each adapter module exposes:
-    discover_urls(outlet, keyword, max_results, since=None, until=None) -> list[str]
+    discover_urls(outlet, keyword, max_results, since=None, until=None) -> list[str]  (search)
+    list_candidates(since, until) -> {url: source}                                   (by date)
+    (at least one of the two)
     extract_meta(html) -> (title, body_text, ids_or_None)
     fetch_comments(outlet, ids, page_size, max_comments) -> Iterator[dict]
 

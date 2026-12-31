@@ -2,22 +2,12 @@
 
 Two structural differences from VnExpress/Thanh Nien that shaped this file:
 
-1. **Search is bot-protected, discovery uses RSS instead.** `/tim-kiem?q=`
-   is served differently to a real browser (genuine query-filtered results,
-   confirmed live via screenshot: header "KET QUA TIM KIEM", or "Khong tim
-   thay ket qua phu hop" when empty) than to a plain HTTP client (curl/
-   urllib always get a generic fallback page, regardless of query --
-   confirmed not a caching artifact by retrying with cache-busting params).
-   This is specific to that one route; article pages and the comment API
-   are both open, unprotected plain HTTP. Rather than add a browser-
-   automation dependency for this one outlet, discovery instead pulls a
-   fixed set of category RSS feeds (`outlet["rss_categories"]`, all
-   confirmed live: thoi-su, giao-thong, doi-song) and filters items by
-   keyword match on title+description client-side. RSS is category-scoped,
-   not keyword-scoped, so items are fetched+cached once per run (stashed on
-   the mutable `outlet` dict -- same pattern as adapters/thanhnien.py's
-   reply cache) rather than re-fetched on every one of the ~77 keyword
-   calls discover_news.py makes.
+1. **Discovery reads the monthly article sitemaps** (checked 2026-12-31).
+   ``sitemap.xml`` names ``sitemap-article-MM-YYYY-NN.xml`` files, about 1000
+   URLs each, in no time order and with no publish date. The date in each
+   entry's image path matched the publish date within one day for 99 of 100
+   July 2026 articles, so it selects the articles to fetch; the article page
+   gives the real date. search (``/tim-kiem?``) is disallowed by robots.txt.
 
 2. **Comments are a clean JSON REST API, and replies reuse the SAME
    endpoint.** `GET https://comment.vietnamnet.vn/api/Comment/Gets
@@ -31,17 +21,26 @@ Two structural differences from VnExpress/Thanh Nien that shaped this file:
 
 import html as html_lib
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from crawlers.news.news_common import NewsAPIError, fetch_json, fetch_text
 
 _HCM_TZ = timezone(timedelta(hours=7))
 
-# -- RSS parsing (discovery) --------------------------------------------
-_ITEM_PATTERN = re.compile(r"<item>.*?</item>", re.DOTALL)
-_LINK_PATTERN = re.compile(r"<link>(.*?)</link>")
-_RSS_TITLE_PATTERN = re.compile(r"<title><!\[CDATA\[(.*?)\]\]></title>")
-_RSS_DESC_PATTERN = re.compile(r"<description><!\[CDATA\[(.*?)\]\]></description>", re.DOTALL)
+# -- Sitemap discovery ----------------------------------------------------
+_SITEMAP_INDEX = "https://vietnamnet.vn/sitemap.xml"
+_SITEMAP_FILE_PATTERN = re.compile(r"https://vietnamnet\.vn/sitemap-article-(\d\d)-(\d{4})-\d+\.xml")
+_ENTRY_PATTERN = re.compile(r"<url>.*?</url>", re.DOTALL)
+_LOC_PATTERN = re.compile(r"<loc>\s*(.*?)\s*</loc>")
+# Some URLs end in -pre<id>.html.
+_ARTICLE_ID_PATTERN = re.compile(r"-(?:pre)?(\d+)\.html$")
+_IMAGE_DATE_PATTERN = re.compile(r"<image:loc>[^<]*?/(20\d\d)/(\d\d?)/(\d\d?)/")
+# Catches an article that reuses an older photo. Only chooses what to download;
+# crawlers/lez_hanoi/filter.py still decides what is a candidate.
+_URL_WORD_PATTERN = re.compile(
+    r"phat-thai|khi-thai|xe-xang|xe-may-xang|vanh-dai-1(?!\d)|-lez-|xe-om|shipper|"
+    r"xe-cong-nghe|cam-xe|hoan-kiem|pho-co|chi-thi-20|doi-xe")
+
 _TAG_PATTERN = re.compile(r"<[^>]+>")
 
 # -- Article page parsing -------------------------------------------------
@@ -60,61 +59,70 @@ _MILLIS_SPACE_PATTERN = re.compile(r"\.\d{3}\s+(?=[+-]\d{2}:\d{2}$)")
 # Nien's body_start/body_end markers).
 _BODY_START_PATTERN = re.compile(r'id="maincontent"[^>]*>')
 _BODY_END_PATTERN = re.compile(r'id="comment"')
+# The lead paragraph sits above the body.
+_LEAD_PATTERN = re.compile(r'<(\w+)[^>]*class="content-detail-sapo[^"]*"[^>]*>(.*?)</\1>', re.DOTALL)
 
 
-def _get_rss_items(outlet):
-    """Fetches+parses outlet["rss_categories"] once per run, caching the
-    combined deduped item list on the outlet dict itself (mutable, shared
-    across every discover_urls() call this run makes -- see module
-    docstring). Each item is {"url", "title", "description"}."""
-    if "_rss_items_cache" in outlet:
-        return outlet["_rss_items_cache"]
-    items = []
-    seen_links = set()
-    for category in outlet["rss_categories"]:
-        url = f"https://vietnamnet.vn/{category}.rss"
+def _image_date(entry):
+    match = _IMAGE_DATE_PATTERN.search(entry)
+    if not match:
+        return None
+    try:
+        return date(*map(int, match.groups()))
+    except ValueError:
+        return None
+
+
+def _month_entries(first, last):
+    """{url: (article_id, image_date)} from every sitemap file of the months first..last."""
+    months = {((first + timedelta(days=n)).month, (first + timedelta(days=n)).year)
+              for n in range((last - first).days + 1)}
+    files = [m.group(0) for m in _SITEMAP_FILE_PATTERN.finditer(fetch_text(_SITEMAP_INDEX))
+             if (int(m.group(1)), int(m.group(2))) in months]
+    files = list(dict.fromkeys(files))
+    if not files:
+        print(f"  [WARNING] no sitemap files for {sorted(months)}")
+    entries = {}
+    for name in files:
         try:
-            xml_text = fetch_text(url)
-        except (OSError, ValueError):
+            xml_text = fetch_text(name)
+        except OSError as exc:  # URLError is an OSError
+            print(f"  [LIST ERROR] {name}: {exc!r}")
             continue
-        for item_match in _ITEM_PATTERN.finditer(xml_text):
-            block = item_match.group(0)
-            link_match = _LINK_PATTERN.search(block)
-            if not link_match:
-                continue
-            link = link_match.group(1).strip()
-            if link in seen_links:
-                continue
-            seen_links.add(link)
-            title_match = _RSS_TITLE_PATTERN.search(block)
-            desc_match = _RSS_DESC_PATTERN.search(block)
-            title = html_lib.unescape(title_match.group(1)).strip() if title_match else ""
-            description = ""
-            if desc_match:
-                description = re.sub(r"\s+", " ", _TAG_PATTERN.sub(" ", desc_match.group(1))).strip()
-                description = html_lib.unescape(description)
-            items.append({"url": link, "title": title, "description": description})
-    outlet["_rss_items_cache"] = items
-    return items
+        for block in _ENTRY_PATTERN.findall(xml_text):
+            loc = _LOC_PATTERN.search(block)
+            number = loc and _ARTICLE_ID_PATTERN.search(loc.group(1))
+            if number:
+                entries[loc.group(1)] = (int(number.group(1)), _image_date(block))
+    return entries
 
 
-def discover_urls(outlet, keyword, max_results, since=None, until=None):
-    """``since``/``until`` are accepted for a uniform adapter interface but not
-    used: RSS can't be date-filtered, so discover_news.py labels the rows instead."""
-    items = _get_rss_items(outlet)
-    pattern = outlet["article_url_pattern"]
-    keyword_lower = keyword.lower()
-    matches = []
-    for item in items:
-        if not pattern.match(item["url"]):
-            continue
-        haystack = f"{item['title']} {item['description']}".lower()
-        if keyword_lower not in haystack:
-            continue
-        matches.append(item["url"])
-        if len(matches) >= max_results:
-            break
-    return matches
+def list_candidates(since, until):
+    """{article_url: "sitemap" or "url-word"}: the articles worth fetching for [since, until].
+
+    "sitemap": the image date is within one day of the window. "url-word": it is not,
+    but the URL names the topic and the ID lies in the window's ID range."""
+    first, last = since.date() - timedelta(days=1), until.date() + timedelta(days=1)
+    try:
+        entries = _month_entries(first, last)
+    except OSError as exc:
+        print(f"  [LIST ERROR] {_SITEMAP_INDEX}: {exc!r}")
+        return {}
+
+    found = {url: "sitemap" for url, (_, day) in entries.items() if day and first <= day <= last}
+    by_date = len(found)
+    if found:
+        ids = sorted(entries[url][0] for url in found)
+        # 5th to 95th percentile, so a few stray IDs do not stretch the range.
+        low, high = ids[len(ids) * 5 // 100], ids[(len(ids) - 1) * 95 // 100]
+        for url, (number, _) in entries.items():
+            if url not in found and low <= number <= high and _URL_WORD_PATTERN.search(url):
+                found[url] = "url-word"
+    else:
+        print("  [WARNING] no sitemap entry has an image date in the window")
+    print(f"  sitemap: {len(entries)} articles in the month, {by_date} by image date, "
+          f"{len(found) - by_date} by URL word")
+    return found
 
 
 def _normalize_published_at(raw):
@@ -140,6 +148,12 @@ def extract_meta(html):
         end_match = _BODY_END_PATTERN.search(html, start_match.end())
         raw_body = html[start_match.end():end_match.start()] if end_match else html[start_match.end():]
         body_text = re.sub(r"\s+", " ", _TAG_PATTERN.sub(" ", raw_body)).strip()
+
+    lead_match = _LEAD_PATTERN.search(html or "")
+    if lead_match:
+        lead = re.sub(r"\s+", " ", _TAG_PATTERN.sub(" ", lead_match.group(2))).strip()
+        if lead not in body_text:
+            body_text = f"{lead} {body_text}".strip()
 
     date_match = _DATE_PUBLISHED_PATTERN.search(html or "")
     published_at = _normalize_published_at(date_match.group(1)) if date_match else ""
