@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 from itertools import islice
 from urllib.error import HTTPError, URLError
 
-from crawlers.lez_hanoi.filter import matches
+from crawlers.lez_hanoi.filter import matches, core_zone
 from crawlers.lez_hanoi.pilots import DATA as PHASE_DATA, PILOTS, QUERIES, window
 from crawlers.lez_hanoi.records import author_hash, ensure_columns
 
@@ -40,6 +40,7 @@ YOUTUBE_EXTRA_QUERIES = (
     "#vanhdai1",
 )
 YOUTUBE_PHASE_QUERIES = (
+    "vùng lõi Hoàn Kiếm",
     "bắt đầu vùng phát thải thấp Hà Nội",
     "thí điểm cấm xe xăng Vành đai 1",
     "Cửa Nam vùng phát thải thấp",
@@ -50,7 +51,7 @@ YOUTUBE_PHASE_QUERIES = (
 )
 ENGLISH_QUERIES = {"Hanoi low emission zone", "Hanoi ban petrol motorbike"}
 SEARCH_ORDERS = ("viewCount", "relevance", "date")
-_ORDER_MAX_PAGES = {"viewCount": 3, "relevance": 3, "date": 10}
+_ORDER_MAX_PAGES = {"viewCount": 3, "relevance": 5, "date": 10}
 
 
 def youtube_queries(pilot):
@@ -179,11 +180,15 @@ def fetch_page(path, **params):
 
 
 def pages(path, **params):
+    seen = set()
     while True:
         items, token = fetch_page(path, **params)
+        if token and token in seen:
+            raise YouTubeAPIError("repeatedPageToken")
         yield items
         if not token:
             return
+        seen.add(token)
         params["pageToken"] = token
 
 
@@ -196,7 +201,7 @@ def _upsert_videos(db, items, start, end, source_query, *, print_candidates=Fals
             if not start <= datetime.fromisoformat(s["publishedAt"]) < end:
                 continue
             title, desc = s["title"], s.get("description", "")
-            candidate = matches(title=title, description=desc)
+            candidate = matches(title=title, description=desc) or core_zone(title)
             count = item.get("statistics", {}).get("commentCount")
             existed = db.execute("SELECT 1 FROM videos WHERE video_id=?", (vid,)).fetchone()
             db.execute(
@@ -246,7 +251,7 @@ def _pick_search_pair(db, queries, refresh_days):
         if state is None:
             return query, order, None, 0
         token, pages_fetched, done, _ = state
-        if not done:
+        if not done or (token and pages_fetched < _ORDER_MAX_PAGES[order]):
             return query, order, token, pages_fetched
     cutoff = (datetime.now(UTC) - timedelta(days=refresh_days)).isoformat()
     oldest = None
@@ -281,20 +286,22 @@ def discover(db, smoke, pilot, *, resume=False, refresh_days=7):
         except YouTubeAPIError as exc:
             if not (token and str(exc) == "invalidPageToken"):
                 raise
-            batch, next_token = [], None
+            with db:
+                db.execute("DELETE FROM search_state WHERE query=? AND sort_order=?", (query, sort_order))
+            return 1
         ids = [item["id"]["videoId"] for item in batch if item.get("id", {}).get("videoId")]
         print(query, sort_order, len(batch), "kết quả,", len(ids), "ID")
         if ids:
             data = _api_get("videos", part="snippet,statistics", id=",".join(dict.fromkeys(ids)))
             _upsert_videos(db, data.get("items", []), start, end, query, print_candidates=True)
         pages_fetched += 1
-        done = (not next_token) or (pages_fetched >= _ORDER_MAX_PAGES[sort_order])
+        done = not next_token or pages_fetched >= _ORDER_MAX_PAGES[sort_order]
         with db:
             db.execute(
                 """INSERT OR REPLACE INTO search_state
                    (query, sort_order, next_token, pages_fetched, done, updated_at)
                    VALUES (?,?,?,?,?,?)""",
-                (query, sort_order, None if done else next_token, pages_fetched,
+                (query, sort_order, next_token, pages_fetched,
                  int(done), datetime.now(UTC).isoformat()),
             )
         return 1
@@ -352,11 +359,11 @@ def discover_channels(db, pilot, *, max_pages=1, max_channel_pages=6):
                FROM videos v
                LEFT JOIN channel_scans cs ON cs.channel_id = v.channel_id
                WHERE v.candidate = 1 AND v.channel_id IS NOT NULL AND v.channel_id != ''
-                 AND coalesce(cs.done, 0) = 0
+                 AND (coalesce(cs.done, 0) = 0 OR (cs.next_token IS NOT NULL AND cs.pages_fetched < ?))
                GROUP BY v.channel_id
                HAVING count(*) >= 1
                ORDER BY (count(*) >= 2) DESC, coalesce(cs.updated_at, '') ASC, count(*) DESC, v.channel_id
-               LIMIT 1"""
+               LIMIT 1""", (max_channel_pages,)
         ).fetchone()
         if not row:
             break
@@ -380,7 +387,9 @@ def discover_channels(db, pilot, *, max_pages=1, max_channel_pages=6):
         except YouTubeAPIError as exc:
             if not (token and str(exc) == "invalidPageToken"):
                 raise
-            batch, next_token = [], None
+            with db:
+                db.execute("DELETE FROM channel_scans WHERE channel_id=?", (cid,))
+            continue
         known = {r[0] for r in db.execute("SELECT video_id FROM videos")}
         new_ids = []
         for item in batch:
@@ -399,7 +408,7 @@ def discover_channels(db, pilot, *, max_pages=1, max_channel_pages=6):
                 """INSERT OR REPLACE INTO channel_scans
                    (channel_id, playlist_id, next_token, done, updated_at, mode, pages_fetched)
                    VALUES (?,?,?,?,?,?,?)""",
-                (cid, None, None if done else next_token, int(done),
+                (cid, None, next_token, int(done),
                  datetime.now(UTC).isoformat(), "search", pages_fetched),
             )
     return inserted

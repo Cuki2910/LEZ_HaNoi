@@ -167,7 +167,7 @@ def collect(page, pilot, db, url, expanded=False, final=False):
     start, end = window(pilot)
     if not start <= datetime.fromisoformat(published) < end:
         return "outside"
-    if not final and low_priority(body):
+    if not final and low_priority(body) and not fb.core_zone(body[:600]):
         return "deferred"
     message = scope.locator('[data-ad-preview=message]:visible, [data-ad-comet-preview=message]:visible')
     atomic(FRAME, message.screenshot(type="jpeg", quality=55, timeout=3500))
@@ -190,9 +190,8 @@ def run(expanded):
         filename = "expanded.sqlite" if expanded else "watch.sqlite"
         try:
             # Đọc luân phiên giữa các truy vấn. Bài ưu tiên thấp có trạng thái deferred và đọc sau cùng.
-            for seconds in ([25, None] if expanded else [None]):
+            for seconds in ([0, 5, None] if expanded else [None]):
                 jobs = []
-                partial = False
                 pilot = RUN_ID
                 for query in FACEBOOK_QUERIES:
                     with closing(sqlite3.connect(DATA / filename)) as db:
@@ -202,11 +201,10 @@ def run(expanded):
                             CREATE TABLE IF NOT EXISTS searches(query TEXT PRIMARY KEY, state TEXT);
                         """)
                         update(pilot=pilot, query=query, step="Tìm bài")
-                        if not db.execute("SELECT 1 FROM searches WHERE query=? AND state='ok'", (query,)).fetchone():
+                        if seconds != 0 and not db.execute("SELECT 1 FROM searches WHERE query=? AND state='ok'", (query,)).fetchone():
                             for attempt in range(2):
                                 try:
                                     result = discover(page, query, pilot, db, expanded, seconds)
-                                    partial |= result == "partial"
                                     break
                                 except (fb.Error, ValueError) as exc:
                                     if page.is_closed():
@@ -216,18 +214,19 @@ def run(expanded):
                                     time.sleep(3)
                             db.execute("INSERT OR REPLACE INTO searches VALUES (?,?)", (query, result))
                             db.commit()
-                        pending = db.execute("SELECT url,tries FROM queue WHERE query=? AND state='pending' ORDER BY rowid", (query,))
-                        jobs.extend((rank, query, url, tries, False) for rank, (url, tries) in enumerate(pending))
+                        pending = db.execute("SELECT url FROM queue WHERE query=? AND state='pending' ORDER BY rowid LIMIT ?",
+                                             (query, -1 if seconds is None else 2))
+                        jobs.extend((rank, query, url, False) for rank, (url,) in enumerate(pending))
                 jobs.sort(key=lambda job: job[0])
-                if not partial:
+                if seconds is None:
                     jobs.append(None)
                 for job in jobs:
                     if job is None:
                         with closing(sqlite3.connect(DATA / filename)) as db:
-                            jobs.extend((0, query, url, 0, True) for url, query in db.execute(
+                            jobs.extend((0, query, url, True) for url, query in db.execute(
                                 "SELECT url,query FROM queue WHERE state='deferred' ORDER BY rowid").fetchall())
                         continue
-                    _, query, url, tries, final = job
+                    _, query, url, final = job
                     if _should_recycle(started, page):
                         try:
                             browser.close()
@@ -239,27 +238,22 @@ def run(expanded):
                         page.set_default_timeout(4500)
                     with closing(sqlite3.connect(DATA / filename)) as db:
                         update(pilot=pilot, query=query, step="Kiểm tra bài và bình luận")
-                        for attempt in range(tries, 2):
+                        for attempt in range(2):
                             checkpoint()
-                            db.execute("UPDATE queue SET tries=tries+1 WHERE url=?", (url,))
-                            db.commit()
                             try:
                                 result = collect(page, pilot, db, url, expanded, final)
                                 break
                             except (fb.Error, ValueError) as exc:
                                 if page.is_closed():
                                     raise
-                                result = "error"
+                                result = "review" if isinstance(exc, fb.PostUnavailable) else "error"
                                 incident(pilot, str(exc) if isinstance(exc, ValueError) else type(exc).__name__)
                                 time.sleep(3)
-                        else:
-                            result = "error"
-                        db.execute("UPDATE queue SET state=? WHERE url=?", (result, url))
+                        db.execute("UPDATE queue SET state=?, tries=tries+? WHERE url=?",
+                                   (result, attempt + 1, url))
                         db.commit()
                         print(query, result, flush=True)
                         FRAME.unlink(missing_ok=True)
-                if not partial:
-                    break
         finally:
             try:
                 browser.close()

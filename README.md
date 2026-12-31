@@ -6,7 +6,7 @@ Workspace này chỉ phục vụ việc tìm bài, kiểm tra chủ đề và th
 
 - `crawlers/lez_hanoi/` chứa bộ lọc Python và biểu thức Boolean v3 dùng chung.
 - `crawlers/youtube/` dùng YouTube Data API v3. `crawlers/facebook/` dùng Chromium. TikTok, Threads và báo điện tử hiện chỉ có thư mục.
-- `data/dot_2026-07-01_10/` lưu toàn bộ dữ liệu, tiến độ và nhật ký của đợt này. `data/facebook/` và `data/youtube/` là dữ liệu pilot cũ, code hiện tại không đọc hay ghi vào đó.
+- `data/dot_2026-07-01_10_v2/` lưu toàn bộ dữ liệu, tiến độ và nhật ký của đợt này. `data/facebook/` và `data/youtube/` là dữ liệu pilot cũ, code hiện tại không đọc hay ghi vào đó.
 - `.env` và `.secrets/` dành cho khóa API và phiên đăng nhập. Git bỏ qua cả hai cùng với `data/`.
 
 ## Kiểm tra bộ lọc
@@ -17,7 +17,7 @@ Mở `LEZ_HaNoi.code-workspace` trong VS Code. Chạy từ thư mục gốc vớ
 .venv/bin/python -m crawlers.lez_hanoi.filter
 ```
 
-Kết quả mong đợi là `19 tests OK`. Khi cần tạo lại môi trường, chạy `python3.12 -m venv .venv`.
+Kết quả mong đợi là `23 tests OK`. Khi cần tạo lại môi trường, chạy `python3.12 -m venv .venv`.
 
 ## Chọn bài trước khi lấy bình luận
 
@@ -27,14 +27,14 @@ from crawlers.lez_hanoi.filter import matches
 candidate = matches(title="Hà Nội thí điểm vùng phát thải thấp")
 ```
 
-Chỉ truyền nội dung gốc qua `title`, `body`, `caption`, `description` và `hashtags`. Loại tên nguồn, quảng cáo và tin liên quan. Hàm trả về `True` chỉ xác định ứng viên. Đợt này lấy bình luận của mọi ứng viên rồi mới lọc theo bài. Không dùng bộ lọc này để loại từng bình luận.
+Chỉ truyền nội dung gốc qua `title`, `body`, `caption`, `description` và `hashtags`. Hàm trả về `True` chỉ xác định ứng viên. Bản v2 bổ sung bài về hạn chế phương tiện vùng lõi Hoàn Kiếm. YouTube tự quét bình luận của nhóm `priority`, giữ ứng viên còn lại để duyệt riêng. Không dùng bộ lọc này để loại từng bình luận.
 
 ## Phạm vi và lọc cuối
 
 Bài, bình luận gốc và phản hồi đều phải đăng từ 01/07/2026 đến hết 10/07/2026.
 
 1. Crawl hết ứng viên, giữ nguyên bản thô trong SQLite.
-2. Phân loại từng bài, ghi `data/dot_2026-07-01_10/labels.csv` với các cột `source,item_id,decision,label,reason,evidence`. `decision` là `keep` hoặc `drop`.
+2. Phân loại từng bài, ghi `data/dot_2026-07-01_10_v2/labels.csv` với các cột `source,item_id,decision,label,reason,evidence`. `decision` là `keep` hoặc `drop`.
 3. Xuất CSV. Bình luận đi theo bài, không lọc riêng từng bình luận.
 
 ```sh
@@ -57,7 +57,7 @@ Chạy hai lệnh trong hai terminal riêng và mở [bảng giám sát](http://
 uv run --env-file .env .venv/bin/python -m crawlers.facebook.watchdog --expanded --hours 0
 ```
 
-Dữ liệu lưu trong `data/dot_2026-07-01_10/facebook/expanded.sqlite`. Bài chỉ khớp nhờ hashtag hoặc là bản tin tổng hợp có trạng thái `deferred` và được đọc sau cùng. Chạy lại lệnh để tiếp tục các mục đang chờ. Không mở đồng thời hai crawler dùng cùng hồ sơ Chromium.
+Dữ liệu lưu trong `data/dot_2026-07-01_10_v2/facebook/expanded.sqlite`. Bài chỉ khớp nhờ hashtag hoặc là bản tin tổng hợp có trạng thái `deferred` và được đọc sau cùng. Chạy lại lệnh để tiếp tục các mục đang chờ. Không mở đồng thời hai crawler dùng cùng hồ sơ Chromium.
 
 Watchdog chạy ngầm, thử mỗi bài tối đa hai lần và dừng khi cần xác thực. Khi đó dùng crawler thủ công để đăng nhập, đóng cửa sổ rồi chạy lại. Sau khi xong, chạy `.venv/bin/python -m crawlers.facebook.check_pilots --expanded` để kiểm tra dữ liệu.
 
@@ -72,15 +72,15 @@ uv run --env-file .env .venv/bin/python -m crawlers.facebook.crawl_facebook
 3. Mở rộng nội dung và nhấn Enter trong terminal. Sau khi bài qua bộ lọc và kiểm tra ngày, nhập `y` nếu đúng chủ đề.
 4. Mở thêm bình luận và phản hồi trong trình duyệt, nhấn Enter trong terminal để lưu phần đang hiển thị. Có thể lặp lại. Nhập `n` để kết thúc bài, Enter tại ô URL để đổi truy vấn hoặc `q` để thoát.
 
-Hai bảng `posts` và `comments` nằm trong `data/dot_2026-07-01_10/facebook/lez.sqlite`. Mỗi dòng có `pilot_id`. Crawler bỏ qua mốc thời gian không xác định và chống trùng theo ID. Facebook có thể ẩn hoặc xếp hạng bình luận, nên số dòng lưu được chỉ phản ánh phần đã mở và đọc được.
+Hai bảng `posts` và `comments` nằm trong `data/dot_2026-07-01_10_v2/facebook/lez.sqlite`. Mỗi dòng có `pilot_id`. Crawler bỏ qua mốc thời gian không xác định và chống trùng theo ID. Facebook có thể ẩn hoặc xếp hạng bình luận, nên số dòng lưu được chỉ phản ánh phần đã mở và đọc được.
 
 ## YouTube
 
-GitHub Actions `youtube.yml` tìm video và lấy bình luận, lưu snapshot mã hóa `youtube-dot_2026-07-01_10`. Chạy tay trên máy:
+GitHub Actions `youtube.yml` tìm video và lấy bình luận, lưu snapshot mã hóa `youtube-dot_2026-07-01_10_v2`. Chạy tay trên máy:
 
 ```sh
 uv run --env-file .env .venv/bin/python -m crawlers.youtube.crawl_youtube search
 uv run --env-file .env .venv/bin/python -m crawlers.youtube.crawl_youtube comments -- <video_id>
 ```
 
-Dữ liệu lưu trong `data/dot_2026-07-01_10/youtube/lez.sqlite`. Thêm `--smoke` ngay sau `crawl_youtube` để chạy mẫu nhỏ trong `smoke.sqlite`. Cần xóa hoặc làm mới dữ liệu YouTube trong vòng 30 ngày kể từ `crawled_at`.
+Dữ liệu lưu trong `data/dot_2026-07-01_10_v2/youtube/lez.sqlite`. Thêm `--smoke` ngay sau `crawl_youtube` để chạy mẫu nhỏ trong `smoke.sqlite`. Cần xóa hoặc làm mới dữ liệu YouTube trong vòng 30 ngày kể từ `crawled_at`.

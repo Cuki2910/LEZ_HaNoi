@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 
 from playwright.sync_api import Error, sync_playwright
 
-from crawlers.lez_hanoi.filter import matches
+from crawlers.lez_hanoi.filter import core_zone, matches
 from crawlers.lez_hanoi.pilots import DATA, FACEBOOK_QUERIES, RUN_ID, window
 from crawlers.lez_hanoi.records import author_hash, ensure_columns
 
@@ -266,15 +266,23 @@ def post_url(raw):
     return canonical_post_url(raw)
 
 
+class PostUnavailable(ValueError):
+    pass
+
+
 def read_post(page, url):
     if post_url(page.url) != url:
         raise ValueError("Trang đã chuyển hướng, kiểm tra lại liên kết")
+    try:
+        page.locator('[data-ad-preview=message]:visible, [data-ad-comet-preview=message]:visible').first.wait_for(timeout=6000)
+    except Error as exc:
+        raise PostUnavailable("Không thấy nội dung bài") from exc
     scope = post_scope(page)
     message = scope.locator('[data-ad-preview="message"]:visible, [data-ad-comet-preview="message"]:visible')
     if message.count() != 1:
-        raise ValueError("Không xác định duy nhất nội dung bài, hãy mở riêng bài viết")
+        raise PostUnavailable("Không xác định duy nhất nội dung bài, hãy mở riêng bài viết")
     body = message.inner_text().strip()
-    if not matches(body=body):
+    if not (matches(body=body) or core_zone(body[:600])):
         raise ValueError("Không khớp bộ lọc LEZ v3")
     for link in scope.locator('a[aria-labelledby], a[href*="/posts/"], a[href*="/permalink/"], a[href*="story_fbid="]').all():
         if not link.is_visible() or "comment_id=" in (link.get_attribute("href") or ""):

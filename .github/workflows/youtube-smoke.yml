@@ -20,7 +20,7 @@ jobs:
         run: |
           import sqlite3
 
-          with sqlite3.connect("file:data/dot_2026-07-01_10/youtube/smoke.sqlite?mode=ro", uri=True) as db:
+          with sqlite3.connect("file:data/dot_2026-07-01_10_v2/youtube/smoke.sqlite?mode=ro", uri=True) as db:
               count, candidates = db.execute("SELECT count(*), total(candidate) FROM videos").fetchone()
               print(f"{count} videos, {int(candidates)} candidates")
           assert count, "No videos returned"

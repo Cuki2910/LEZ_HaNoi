@@ -27,7 +27,8 @@ def check(expanded=False):
                 "SELECT pilot_id,post_id,post_context,post_published_at FROM posts"
             ):
                 published = datetime.fromisoformat(stamp)
-                assert pid == pilot and start <= published < end and fb.matches(body=body)
+                assert pid == pilot and start <= published < end
+                assert fb.matches(body=body) or fb.core_zone(body[:600])
                 posts[post] = published
             count = replies = early = 0
             for pid, post, cid, parent, stamp, text in db.execute(

@@ -12,13 +12,14 @@ QUERIES = (
     "#lezhanoi",
     "#camxexanghanoi",
 )
-PHASE = "dot_2026-07-01_10"
+PHASE = "dot_2026-07-01_10_v2"
 RUN_ID = 20260701
 DAYS = 10
 PILOTS = {
     RUN_ID: ("2026-07-01", ("thí điểm vùng phát thải thấp Hà Nội", QUERIES[3])),
 }
 FACEBOOK_QUERIES = tuple(dict.fromkeys(PILOTS[RUN_ID][1] + QUERIES + (
+    "vùng lõi Hoàn Kiếm",
     "vùng phát thải thấp Hoàn Kiếm",
     "cấm xe xăng Hà Nội",
     "cấm xe Hồ Gươm",
@@ -29,7 +30,7 @@ FACEBOOK_QUERIES = tuple(dict.fromkeys(PILOTS[RUN_ID][1] + QUERIES + (
 )))
 DATA = Path(__file__).resolve().parents[2] / "data" / PHASE
 # Dashboard bỏ qua các lượt GitHub Actions của đợt trước.
-RUNS_SINCE = "2026-12-31T09:03:06Z"
+RUNS_SINCE = "2026-12-31T10:55:00Z"
 
 
 def window(pilot):

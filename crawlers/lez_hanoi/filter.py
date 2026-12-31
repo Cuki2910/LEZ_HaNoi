@@ -67,6 +67,20 @@ def matches(title='',body='',caption='',description='',hashtags=()):
 
 ROUNDUP = re.compile(r'^(?:\W|\d)*(?:ban tin|diem tin|cum tin|tin nhanh|tin nong|thoi su|bao chi trong ngay)\b')
 
+def core_zone(text):
+    s = norm(text)
+    return bool(re.search(r'\bvung loi (?:ho )?hoan kiem\b', s)
+                and re.search(r'\b(cam|han che) (?:co thoi diem )?(xe|phuong tien)\b', s))
+
+
+def priority(title, description=''):
+    """Xếp thứ tự duyệt, giữ ứng viên yếu để kiểm tra riêng."""
+    s = norm(title + ' ' + description[:350])
+    return bool(re.search(r'\b(phat thai thap|lez|low emission zones?|(?:cam|han che) xe (?:may )?xang)\b', s)
+                or core_zone(s) or ('xe buyt' in s and 'vanh dai 1' in s)
+                or ('hoan kiem' in s and 'khu vuc 1' in s and ('cam' in s.split() or 'han che' in s)))
+
+
 def low_priority(text):
     """Bài nên đọc sau: chỉ khớp nhờ hashtag, là bản tin tổng hợp hoặc chỉ khớp ở phần sau. Không loại bài."""
     text = unicodedata.normalize('NFKC',text or '')
@@ -96,4 +110,8 @@ if __name__=='__main__':
     assert low_priority('Xe xăng còn chạy được #camxexanghanoi')
     assert low_priority('ĐIỂM TIN SÁNG 1/7: Hà Nội thí điểm vùng phát thải thấp')
     assert not low_priority('Hà Nội thí điểm vùng phát thải thấp từ 1/7')
-    print(len(cases)+3,'tests OK')
+    assert core_zone('Hạn chế phương tiện ở vùng lõi Hoàn Kiếm')
+    assert not core_zone('Cấm phương tiện ở vùng lõi Đà Nẵng')
+    assert priority('Miễn phí xe buýt trong Vành đai 1')
+    assert not priority('Cướp tiệm vàng Hà Nội', 'xe xăng')
+    print(len(cases)+7,'tests OK')

@@ -11,6 +11,7 @@ from pathlib import Path
 from cryptography.fernet import Fernet
 
 from crawlers.lez_hanoi.pilots import PHASE, RUN_ID
+from crawlers.lez_hanoi.filter import priority
 
 from .crawl_youtube import (
     SEARCH_ORDERS, YouTubeAPIError, crawl_video, discover, discover_channels, open_db, youtube_queries,
@@ -23,9 +24,11 @@ QUOTA = {"quotaExceeded", "HTTP 429"}
 def collect(db, pilot, *, max_videos=25, budget_seconds=180):
     db.execute("CREATE TABLE IF NOT EXISTS scans(video_id TEXT PRIMARY KEY, scanned_at TEXT)")
     since = (datetime.now(UTC) - timedelta(days=7)).isoformat()
+    db.create_function("priority", 2, priority)
     pending = db.execute("""
         SELECT video_id FROM videos LEFT JOIN scans USING(video_id)
-        WHERE candidate=1 AND coalesce(comment_count, 0) > 0
+        WHERE candidate=1 AND (comment_count IS NULL OR comment_count > 0)
+          AND priority(title,description)
           AND (scanned_at IS NULL OR scanned_at < ?)
         ORDER BY scanned_at IS NOT NULL, scanned_at, coalesce(comment_count, 0) DESC
         LIMIT ?
@@ -90,7 +93,9 @@ def main():
         print(f"{PHASE}: {count} videos, {int(candidates)} candidates, {comments-replies} roots, "
               f"{replies} replies, searches {done}/{total}")
         db.execute("VACUUM")
-    sealed.write_bytes(cipher.encrypt(zlib.compress(path.read_bytes())))
+    temp = sealed.with_suffix(".tmp")
+    temp.write_bytes(cipher.encrypt(zlib.compress(path.read_bytes())))
+    temp.replace(sealed)
 
 
 if __name__ == "__main__":
